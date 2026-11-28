@@ -217,6 +217,10 @@ Streamlit 예제
         - Redis checkpoint 키의 구성 요소를 퍼센트 인코딩 (thread_id의 `$ * ? [` 등으로 인한 키 충돌/유출 방지)
         - Optional 인자가 `None`일 때 `"None"`이 전송되던 문제와 `_run` 기본값 불일치 수정
         - API 오류를 `KiprisAPIError`(ToolException)로 전파하고 도구는 오류 메시지를 LLM에 전달 (빈 결과와 구분). 서비스가 `successYN=N`을 돌려줄 때도 오류로 처리
+        - 실서버 확인 반영: 서비스 오류 판정을 `header.resultCode`(정상 `00`, 키 오류 `30`, 파라미터 오류 `10`/`11`) 기준으로 변경 (기존에는 잘못된 키나 파라미터가 빈 결과로 묻혔음)
+        - 고급검색(`korean_patent_search`) 파라미터 이름을 서버 기준으로 수정: `abst_cont`->`astrt_cont`, `inventor`->`inventors`, `right_holder`->`right_holer`, `international_open_number`->`internation_open_number`, `international_open_date`->`internation_open_date` (기존 이름은 API에서 별칭으로 계속 허용)
+        - urllib3 DEBUG 로그에 API 키가 남지 않도록 마스킹
+        - 실서버 테스트 추가: `.env`에 `KIPRIS_API_KEY`를 넣고 `uv run pytest -m live` (기본 실행에서는 제외)
         - Redis saver: `KEYS` 대신 (thread, ns)별 sorted set 인덱스 사용, `delete_thread`/`adelete_thread`, `ttl` 옵션, `limit=0`/`checkpoint_id` 처리, `decode_responses=True` 거부
         - 입력 검증 추가(`docs_start>=1`, `docs_count` 1~30, `sort_spec`/`lastvalue` 코드값), API 키 URL 인코딩, 타임아웃 기본 30초
         - `desc_sort` API 기본값을 도구와 같은 True(최신순)로 통일, 도구 이름 `patent_applicant_search` -> `korean_patent_applicant_search` (주의: 이름 변경)
@@ -274,3 +278,5 @@ uv sync --extra langgraph          # 개발 의존성 + langgraph 선택 기능 
 uv run pytest                      # 테스트 실행
 uv sync --group examples           # example/ 실행용 의존성 추가
 ```
+
+실제 KIPRIS 서버를 호출하는 테스트는 기본 실행에서 제외되어 있으며, 프로젝트 루트의 `.env`(또는 환경변수)에 `KIPRIS_API_KEY`가 있을 때만 `uv run pytest -m live`로 실행됩니다.

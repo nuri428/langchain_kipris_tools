@@ -3,7 +3,7 @@ import typing as t
 import re
 import urllib.parse
 from langchain_kipris_tools.kipris_api.utils import get_response, mask_api_key  # noqa: F401
-from dotenv import load_dotenv
+from dotenv import find_dotenv, load_dotenv
 
 import logging
 
@@ -26,7 +26,8 @@ def encode_api_key(api_key: str) -> str:
 
 class ABSKiprisAPI:
     def __init__(self, **kwargs):
-        load_dotenv()  # import 시점이 아니라 키가 필요한 시점에 .env를 읽는다.
+        # 호출한 파일 위치가 아니라 현재 작업 디렉터리부터 위로 .env를 찾는다. (설치된 패키지에서도 사용자 프로젝트의 .env를 읽는다)
+        load_dotenv(find_dotenv(usecwd=True))
         self.api_key = kwargs.get("api_key") or os.getenv("KIPRIS_API_KEY")
         if not self.api_key:
             raise ValueError("KIPRIS_API_KEY is not set you must set KIPRIS_API_KEY in .env file or pass api_key to constructor ")

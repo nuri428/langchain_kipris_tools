@@ -6,6 +6,7 @@ import traceback
 from xml.parsers.expat import ExpatError
 from langchain_core.tools import ToolException
 import json
+import logging
 import re
 from logging import getLogger
 logger = getLogger(__name__)
@@ -16,6 +17,26 @@ _KEY_PATTERN = re.compile(r"((?:accessKey|ServiceKey)=)[^&\s'\")]*", re.IGNORECA
 def mask_api_key(text: str) -> str:
     """URL이나 예외 메시지 안의 API 키 값을 마스킹한다. (requests 예외는 전체 URL을 메시지에 담는다)"""
     return _KEY_PATTERN.sub(r"\1***", text)
+
+
+class _MaskApiKeyFilter(logging.Filter):
+    """urllib3가 DEBUG 레벨에서 요청 URL(API 키 포함)을 그대로 기록하는 것을 막는다."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.msg, str):
+            record.msg = mask_api_key(record.msg)
+        if isinstance(record.args, tuple):
+            record.args = tuple(mask_api_key(a) if isinstance(a, str) else a for a in record.args)
+        return True
+
+
+def _install_urllib3_log_mask() -> None:
+    urllib3_logger = logging.getLogger("urllib3.connectionpool")
+    if not any(isinstance(f, _MaskApiKeyFilter) for f in urllib3_logger.filters):
+        urllib3_logger.addFilter(_MaskApiKeyFilter())
+
+
+_install_urllib3_log_mask()
 
 
 def get_nested_key_value(dictionary: t.Dict, nested_key: str, sep: str = ".", default_value=None) -> t.Any:
@@ -63,11 +84,22 @@ class KiprisAPIError(ToolException):
     """
 
 
+_SUCCESS_CODES = ("", "00", "0")
+
+
 def _check_service_header(json_data: t.Dict, safe_url: str) -> None:
-    """응답 헤더가 명시적으로 실패(successYN=N)를 알리면 예외를 올린다."""
+    """응답 헤더가 실패를 알리면 예외를 올린다. (실서버 확인: 정상 resultCode=00, 키 오류=30, 필수 파라미터 누락=11)
+
+    - openapi/rest 계열: header.resultCode / resultMsg (successYN 없음)
+    - kipo-api 계열: header.successYN=N 과 resultCode / resultMsg
+    "검색 결과 0건"은 resultCode=00 이므로 오류가 아니다.
+    """
     header = get_nested_key_value(json_data, "response.header")
-    if isinstance(header, dict) and str(header.get("successYN", "")).upper() == "N":
-        code = header.get("resultCode", "")
+    if not isinstance(header, dict):
+        return
+    code = str(header.get("resultCode") or "").strip()
+    failed = str(header.get("successYN", "")).upper() == "N" or code not in _SUCCESS_CODES
+    if failed:
         message = header.get("resultMsg", "")
         raise KiprisAPIError(f"KIPRIS service error [{code}] {message} ({safe_url})")
 

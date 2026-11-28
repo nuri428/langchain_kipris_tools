@@ -65,6 +65,8 @@ include = ["langchain_kipris_tools*"]
 testpaths = ["tests"]
 asyncio_mode = "strict"
 asyncio_default_fixture_loop_scope = "function"
+addopts = "-m 'not live'"
+markers = ["live: 실제 KIPRIS 서버를 호출하는 테스트 (uv run pytest -m live, KIPRIS_API_KEY 필요)"]
 
 [tool.ruff]
 line-length = 120

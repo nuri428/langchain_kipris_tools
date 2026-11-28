@@ -116,3 +116,36 @@ def test_timeout_is_configurable(monkeypatch):
     assert seen["timeout"] == utils.DEFAULT_TIMEOUT == 30
     utils.get_response(URL, timeout=5)
     assert seen["timeout"] == 5
+
+
+@pytest.mark.parametrize(
+    "header, expect_error",
+    [
+        ("<resultCode>00</resultCode><resultMsg>success</resultMsg>", False),  # 실서버: 정상(0건 포함)
+        ("<resultCode>30</resultCode><resultMsg>SERVICE_KEY_IS_NOT_REGISTERED_ERROR</resultMsg>", True),  # 키 오류
+        ("<resultCode>11</resultCode><resultMsg>No Mandatory Request Parameters Error</resultMsg>", True),
+        ("<resultCode>10</resultCode><resultMsg>INVALID_REQUEST_PARAMETER_ERROR</resultMsg>", True),
+        ("<successYN>N</successYN><resultCode>30</resultCode><resultMsg>X</resultMsg>", True),  # kipo-api 계열
+        ("<successYN>Y</successYN><resultCode>00</resultCode>", False),
+        ("", False),  # 헤더에 코드가 없으면 판단하지 않는다
+    ],
+)
+def test_result_code_header_classification(monkeypatch, header, expect_error):
+    xml = f'<?xml version="1.0"?><response><header>{header}</header><body><items/></body></response>'
+    patch_get(monkeypatch, FakeResponse(xml))
+    if expect_error:
+        with pytest.raises(KiprisAPIError, match=r"\[\d+\]"):
+            utils.get_response(URL)
+    else:
+        assert "response" in utils.get_response(URL)
+
+
+def test_urllib3_debug_log_masks_api_key(caplog):
+    # requests/urllib3 는 DEBUG 레벨에서 요청 URL 전체를 기록한다. (키는 URL 인코딩된 형태로 들어 있다)
+    import logging as _logging
+
+    with caplog.at_level(_logging.DEBUG):
+        _logging.getLogger("urllib3.connectionpool").debug(
+            '%s "%s %s HTTP/1.1" %s', "http://plus.kipris.or.kr:80", "GET", "/p?word=a&ServiceKey=SECRET%3D%2B&x=1", 200
+        )
+    assert "SECRET" not in caplog.text and "ServiceKey=***&x=1" in caplog.text

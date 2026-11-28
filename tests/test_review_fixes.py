@@ -361,3 +361,31 @@ async def test_async_delete_thread_limit_and_no_keys():
     await saver.adelete_thread("t")
     assert await saver.aget_tuple(_cfg("t")) is None
     assert await conn.keys("*") == []
+
+
+# ---- 실서버 확인으로 밝혀진 요청 파라미터 이름 (이전 이름은 INVALID_REQUEST_PARAMETER_ERROR) ----
+@pytest.mark.parametrize(
+    "legacy, actual",
+    [
+        ("abst_cont", "astrtCont"),
+        ("inventor", "inventors"),
+        ("right_holder", "rightHoler"),
+        ("international_open_number", "internationOpenNumber"),
+        ("international_open_date", "internationOpenDate"),
+    ],
+)
+def test_patent_search_param_names_match_server(monkeypatch, legacy, actual):
+    from langchain_kipris_tools.kipris_api.korean import PatentSearchAPI
+
+    urls = []
+    monkeypatch.setattr(abs_class, "get_response", lambda url, **kw: urls.append(url) or {})
+    PatentSearchAPI().search("", **{legacy: "값"})  # 기존 이름도 별칭으로 계속 동작
+    assert f"{actual}=" in urls[-1] and f"{legacy}=" not in urls[-1]
+
+
+def test_patent_search_tool_schema_uses_server_names():
+    from langchain_kipris_tools.kipris_tools.korean.patent_search_tool import PatentSearchArgs
+
+    fields = set(PatentSearchArgs.model_fields)
+    assert {"astrt_cont", "inventors", "right_holer", "internation_open_number", "internation_open_date"} <= fields
+    assert not ({"abst_cont", "inventor", "right_holder", "international_open_number", "international_open_date"} & fields)

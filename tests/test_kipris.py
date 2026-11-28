@@ -87,7 +87,7 @@ def test_patent_search_tool_requires_some_field(monkeypatch):
 def test_patent_search_tool_accepts_none_fields(monkeypatch, captured):
     monkeypatch.setenv("KIPRIS_API_KEY", "k")
     tool = KoreanPatentSearchTool()
-    result = tool.run({"word": "", "applicant": "현대자동차", "inventor": None})
+    result = tool.run({"word": "", "applicant": "현대자동차", "inventors": None})
     assert result == "[]"  # LLM에는 JSON 문자열이 전달된다
     assert "applicant=" in captured[0] and "inventor" not in captured[0]
 
