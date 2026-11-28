@@ -1,35 +1,24 @@
-"""Implementation of a langgraph checkpoint saver using Redis."""
-from contextlib import asynccontextmanager, contextmanager
-from typing import (
-    Any,
-    AsyncGenerator,
-    AsyncIterator,
-    Iterator,
-    List,
-    Optional,
-    Tuple,
-)
+"""Redis checkpoint saver가 공통으로 쓰는 키/직렬화 유틸리티.
+
+Redis 연결은 `decode_responses=False`(기본값)여야 한다. hash 필드 이름을 bytes로 읽기 때문이다.
+"""
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 from langchain_core.runnables import RunnableConfig
-
 from langgraph.checkpoint.base import (
     WRITES_IDX_MAP,
-    BaseCheckpointSaver,
-    ChannelVersions,
-    Checkpoint,
-    CheckpointMetadata,
     CheckpointTuple,
     PendingWrite,
-    get_checkpoint_id,
 )
 from langgraph.checkpoint.serde.base import SerializerProtocol
-from redis import Redis
-from redis.asyncio import Redis as AsyncRedis
 
 REDIS_KEY_SEPARATOR = "$"
 
+RedisKey = Union[str, bytes]
 
-# Utilities shared by both RedisSaver and AsyncRedisSaver
+
+def _as_str(value: RedisKey) -> str:
+    return value.decode() if isinstance(value, bytes) else value
 
 
 def _make_redis_checkpoint_key(
@@ -57,7 +46,7 @@ def _make_redis_checkpoint_writes_key(
     )
 
 
-def _parse_redis_checkpoint_key(redis_key: str) -> dict:
+def _parse_redis_checkpoint_key(redis_key: str) -> Dict[str, str]:
     namespace, thread_id, checkpoint_ns, checkpoint_id = redis_key.split(
         REDIS_KEY_SEPARATOR
     )
@@ -71,49 +60,86 @@ def _parse_redis_checkpoint_key(redis_key: str) -> dict:
     }
 
 
-def _parse_redis_checkpoint_writes_key(redis_key: str) -> dict:
+def _parse_redis_checkpoint_writes_key(redis_key: str) -> Dict[str, Any]:
     namespace, thread_id, checkpoint_ns, checkpoint_id, task_id, idx = redis_key.split(
         REDIS_KEY_SEPARATOR
     )
     if namespace != "writes":
-        raise ValueError("Expected checkpoint key to start with 'checkpoint'")
+        raise ValueError("Expected writes key to start with 'writes'")
 
     return {
         "thread_id": thread_id,
         "checkpoint_ns": checkpoint_ns,
         "checkpoint_id": checkpoint_id,
         "task_id": task_id,
-        "idx": idx,
+        # 문자열로 정렬하면 "10" < "2" 가 되므로 정수로 변환한다.
+        "idx": int(idx),
     }
 
 
 def _filter_keys(
-    keys: List[str], before: Optional[RunnableConfig], limit: Optional[int]
-) -> list:
-    """Filter and sort Redis keys based on optional criteria."""
+    keys: Sequence[RedisKey], before: Optional[RunnableConfig], limit: Optional[int]
+) -> List[str]:
+    """체크포인트 키를 checkpoint_id 내림차순(최신순)으로 정렬하고 before/limit을 적용한다."""
+    str_keys = [_as_str(k) for k in keys]
     if before:
-        keys = [
-            k
-            for k in keys
-            if _parse_redis_checkpoint_key(k.decode())["checkpoint_id"]
-            < before["configurable"]["checkpoint_id"]
+        before_id = before["configurable"]["checkpoint_id"]
+        str_keys = [
+            k for k in str_keys if _parse_redis_checkpoint_key(k)["checkpoint_id"] < before_id
         ]
 
-    keys = sorted(
-        keys,
-        key=lambda k: _parse_redis_checkpoint_key(k.decode())["checkpoint_id"],
-        reverse=True,
-    )
+    str_keys.sort(key=lambda k: _parse_redis_checkpoint_key(k)["checkpoint_id"], reverse=True)
     if limit:
-        keys = keys[:limit]
-    return keys
+        str_keys = str_keys[:limit]
+    return str_keys
+
+
+def _dump_checkpoint(
+    serde: SerializerProtocol,
+    checkpoint: Mapping[str, Any],
+    metadata: Mapping[str, Any],
+    parent_checkpoint_id: Optional[str],
+) -> Dict[Any, Any]:
+    """Redis hash에 저장할 체크포인트 필드를 만든다."""
+    type_, serialized_checkpoint = serde.dumps_typed(checkpoint)
+    metadata_type, serialized_metadata = serde.dumps_typed(metadata)
+    return {
+        "checkpoint": serialized_checkpoint,
+        "type": type_,
+        "metadata": serialized_metadata,
+        "metadata_type": metadata_type,
+        "parent_checkpoint_id": parent_checkpoint_id or "",
+    }
+
+
+def _dump_writes(
+    serde: SerializerProtocol,
+    thread_id: str,
+    checkpoint_ns: str,
+    checkpoint_id: str,
+    task_id: str,
+    writes: Sequence[Tuple[str, Any]],
+) -> Tuple[bool, List[Tuple[str, Dict[Any, Any]]]]:
+    """(덮어쓰기 여부, [(redis key, hash 필드)])를 반환한다.
+
+    모든 채널이 특수 채널(WRITES_IDX_MAP)이면 HSET으로 덮어쓰고, 그렇지 않으면 HSETNX로 기존 값을 보존한다.
+    """
+    overwrite = all(channel in WRITES_IDX_MAP for channel, _ in writes)
+    items = []
+    for idx, (channel, value) in enumerate(writes):
+        key = _make_redis_checkpoint_writes_key(
+            thread_id, checkpoint_ns, checkpoint_id, task_id, WRITES_IDX_MAP.get(channel, idx)
+        )
+        type_, serialized_value = serde.dumps_typed(value)
+        items.append((key, {"channel": channel, "type": type_, "value": serialized_value}))
+    return overwrite, items
 
 
 def _load_writes(
-    serde: SerializerProtocol, task_id_to_data: dict[tuple[str, str], dict]
-) -> list[PendingWrite]:
+    serde: SerializerProtocol, task_id_to_data: Mapping[Tuple[str, int], Mapping[Any, Any]]
+) -> List[PendingWrite]:
     """Deserialize pending writes."""
-    writes = [
+    return [
         (
             task_id,
             data[b"channel"].decode(),
@@ -121,13 +147,16 @@ def _load_writes(
         )
         for (task_id, _), data in task_id_to_data.items()
     ]
-    return writes
+
+
+def _matches_filter(metadata: Mapping[str, Any], filter: Optional[Mapping[str, Any]]) -> bool:
+    return not filter or all(metadata.get(k) == v for k, v in filter.items())
 
 
 def _parse_redis_checkpoint_data(
     serde: SerializerProtocol,
     key: str,
-    data: dict,
+    data: Mapping[Any, Any],
     pending_writes: Optional[List[PendingWrite]] = None,
 ) -> Optional[CheckpointTuple]:
     """Parse checkpoint data retrieved from Redis."""
@@ -138,7 +167,7 @@ def _parse_redis_checkpoint_data(
     thread_id = parsed_key["thread_id"]
     checkpoint_ns = parsed_key["checkpoint_ns"]
     checkpoint_id = parsed_key["checkpoint_id"]
-    config = {
+    config: RunnableConfig = {
         "configurable": {
             "thread_id": thread_id,
             "checkpoint_ns": checkpoint_ns,
@@ -147,9 +176,9 @@ def _parse_redis_checkpoint_data(
     }
 
     checkpoint = serde.loads_typed((data[b"type"].decode(), data[b"checkpoint"]))
-    metadata = serde.loads(data[b"metadata"].decode())
+    metadata = serde.loads_typed((data[b"metadata_type"].decode(), data[b"metadata"]))
     parent_checkpoint_id = data.get(b"parent_checkpoint_id", b"").decode()
-    parent_config = (
+    parent_config: Optional[RunnableConfig] = (
         {
             "configurable": {
                 "thread_id": thread_id,

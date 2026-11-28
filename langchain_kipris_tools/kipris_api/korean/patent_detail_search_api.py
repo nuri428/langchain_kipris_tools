@@ -1,7 +1,6 @@
 from langchain_kipris_tools.kipris_api.abs_class import ABSKiprisAPI
 from langchain_kipris_tools.kipris_api.utils import get_nested_key_value
 import typing as t
-import pandas as pd
 from logging import getLogger
 
 

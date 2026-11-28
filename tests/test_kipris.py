@@ -1,5 +1,4 @@
 """네트워크 없이 동작하는 단위 테스트 (get_response를 모킹)."""
-import importlib
 import logging
 
 import pandas as pd
