@@ -2,7 +2,7 @@ from langchain_kipris_tools.kipris_api.korean import PatentSummarySearchAPI
 from langchain_core.tools import BaseTool
 from pydantic import BaseModel, Field
 import typing as t
-import pandas as pd
+from langchain_kipris_tools.kipris_tools.output import to_tool_output
 
 class PatentSummarySearchArgs(BaseModel):
     application_number: str = Field("", description="Application number")    
@@ -13,10 +13,11 @@ class PatentSummarySearchTool(BaseTool):
     api:PatentSummarySearchAPI = Field(default_factory=PatentSummarySearchAPI)
     args_schema:t.Type[BaseModel] = PatentSummarySearchArgs
     return_direct: bool = False
+    response_format: t.Literal["content", "content_and_artifact"] = "content_and_artifact"
     
-    def _run(self, application_number:str)->pd.DataFrame:
+    def _run(self, application_number:str="")->t.Tuple[str, t.Any]:
         if not application_number:
             raise ValueError("you must provide application_number")
             
         result = self.api.search(application_number=application_number)
-        return result
+        return to_tool_output(result)

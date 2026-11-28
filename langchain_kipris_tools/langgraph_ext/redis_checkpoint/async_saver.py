@@ -124,9 +124,10 @@ class AsyncRedisSaver(BaseCheckpointSaver):
     ) -> AsyncIterator[CheckpointTuple]:
         """체크포인트를 최신순으로 나열한다. config가 None이면 모든 thread를 대상으로 한다."""
         configurable = config["configurable"] if config else {}
-        thread_id = configurable.get("thread_id", "*")
-        checkpoint_ns = configurable.get("checkpoint_ns", "" if config else "*")
-        pattern = _make_redis_checkpoint_key(thread_id, checkpoint_ns, "*")
+        # config가 없으면 thread/ns 모두 와일드카드(None)로 전체를 대상으로 한다.
+        thread_id = configurable.get("thread_id")
+        checkpoint_ns = configurable.get("checkpoint_ns", "") if config else None
+        pattern = _make_redis_checkpoint_key(thread_id, checkpoint_ns, None)
 
         count = 0
         for key in _filter_keys(await self.conn.keys(pattern), before, None):
@@ -149,7 +150,7 @@ class AsyncRedisSaver(BaseCheckpointSaver):
         self, thread_id: str, checkpoint_ns: str, checkpoint_id: str
     ) -> List[PendingWrite]:
         writes_key = _make_redis_checkpoint_writes_key(
-            thread_id, checkpoint_ns, checkpoint_id, "*", None
+            thread_id, checkpoint_ns, checkpoint_id, None, None
         )
         matching_keys = [_as_str(k) for k in await self.conn.keys(pattern=writes_key)]
         parsed = sorted(
@@ -169,6 +170,6 @@ class AsyncRedisSaver(BaseCheckpointSaver):
             return _make_redis_checkpoint_key(thread_id, checkpoint_ns, checkpoint_id)
 
         keys = _filter_keys(
-            await self.conn.keys(_make_redis_checkpoint_key(thread_id, checkpoint_ns, "*")), None, 1
+            await self.conn.keys(_make_redis_checkpoint_key(thread_id, checkpoint_ns, None)), None, 1
         )
         return keys[0] if keys else None

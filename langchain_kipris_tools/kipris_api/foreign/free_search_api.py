@@ -39,10 +39,10 @@ class ForeignPatentFreeSearchAPI(ABSKiprisAPI):
         response = self.common_call(api_url=self.api_url,
                                   api_key_field="accessKey",
                                   free=free,
-                                  current_page=str(current_page),
-                                  sort_field=str(sort_field),
+                                  current_page=current_page,
+                                  sort_field=sort_field,
                                   sort_state="true" if sort_state else "false",
-                                  collection_values=str(collection_values))
+                                  collection_values=collection_values)
         patents = get_nested_key_value(response, "response.body.items.searchResult")
         if patents is None:
             logger.info("patents is None")

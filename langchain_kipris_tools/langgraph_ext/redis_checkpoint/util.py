@@ -3,6 +3,7 @@
 Redis 연결은 `decode_responses=False`(기본값)여야 한다. hash 필드 이름을 bytes로 읽기 때문이다.
 """
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
+from urllib.parse import quote, unquote
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import (
@@ -21,29 +22,35 @@ def _as_str(value: RedisKey) -> str:
     return value.decode() if isinstance(value, bytes) else value
 
 
+def _enc(part: Optional[str]) -> str:
+    """키 구성 요소를 인코딩한다. None은 glob 와일드카드('*')를 뜻한다.
+
+    구분자('$')와 glob 메타문자('* ? [ ] \\')가 사용자 입력(thread_id 등)에 섞여도 키 구조가
+    깨지거나 다른 스레드의 키와 매칭되지 않도록 모든 구성 요소를 퍼센트 인코딩한다.
+    """
+    return "*" if part is None else quote(part, safe="")
+
+
 def _make_redis_checkpoint_key(
-    thread_id: str, checkpoint_ns: str, checkpoint_id: str
+    thread_id: Optional[str], checkpoint_ns: Optional[str], checkpoint_id: Optional[str]
 ) -> str:
+    """체크포인트 키. 인자가 None이면 해당 위치는 와일드카드가 된다 (KEYS 패턴용)."""
     return REDIS_KEY_SEPARATOR.join(
-        ["checkpoint", thread_id, checkpoint_ns, checkpoint_id]
+        ["checkpoint", _enc(thread_id), _enc(checkpoint_ns), _enc(checkpoint_id)]
     )
 
 
 def _make_redis_checkpoint_writes_key(
-    thread_id: str,
-    checkpoint_ns: str,
-    checkpoint_id: str,
-    task_id: str,
+    thread_id: Optional[str],
+    checkpoint_ns: Optional[str],
+    checkpoint_id: Optional[str],
+    task_id: Optional[str],
     idx: Optional[int],
 ) -> str:
-    if idx is None:
-        return REDIS_KEY_SEPARATOR.join(
-            ["writes", thread_id, checkpoint_ns, checkpoint_id, task_id]
-        )
-
-    return REDIS_KEY_SEPARATOR.join(
-        ["writes", thread_id, checkpoint_ns, checkpoint_id, task_id, str(idx)]
-    )
+    parts = ["writes", _enc(thread_id), _enc(checkpoint_ns), _enc(checkpoint_id), _enc(task_id)]
+    if idx is not None:
+        parts.append(str(idx))
+    return REDIS_KEY_SEPARATOR.join(parts)
 
 
 def _parse_redis_checkpoint_key(redis_key: str) -> Dict[str, str]:
@@ -54,9 +61,9 @@ def _parse_redis_checkpoint_key(redis_key: str) -> Dict[str, str]:
         raise ValueError("Expected checkpoint key to start with 'checkpoint'")
 
     return {
-        "thread_id": thread_id,
-        "checkpoint_ns": checkpoint_ns,
-        "checkpoint_id": checkpoint_id,
+        "thread_id": unquote(thread_id),
+        "checkpoint_ns": unquote(checkpoint_ns),
+        "checkpoint_id": unquote(checkpoint_id),
     }
 
 
@@ -68,10 +75,10 @@ def _parse_redis_checkpoint_writes_key(redis_key: str) -> Dict[str, Any]:
         raise ValueError("Expected writes key to start with 'writes'")
 
     return {
-        "thread_id": thread_id,
-        "checkpoint_ns": checkpoint_ns,
-        "checkpoint_id": checkpoint_id,
-        "task_id": task_id,
+        "thread_id": unquote(thread_id),
+        "checkpoint_ns": unquote(checkpoint_ns),
+        "checkpoint_id": unquote(checkpoint_id),
+        "task_id": unquote(task_id),
         # 문자열로 정렬하면 "10" < "2" 가 되므로 정수로 변환한다.
         "idx": int(idx),
     }

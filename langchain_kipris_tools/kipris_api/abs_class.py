@@ -1,8 +1,7 @@
 import os
-import re
 import typing as t
 import urllib.parse
-from langchain_kipris_tools.kipris_api.utils import get_response
+from langchain_kipris_tools.kipris_api.utils import get_response, mask_api_key
 from dotenv import load_dotenv
 from stringcase import camelcase
 
@@ -11,14 +10,6 @@ import logging
 # 라이브러리에서 logging.basicConfig()를 호출하면 사용자의 로깅 설정을 덮어쓰므로 호출하지 않는다.
 logger = logging.getLogger(__name__)
 load_dotenv()
-
-_KEY_PATTERN = re.compile(r"((?:accessKey|ServiceKey)=)[^&]*", re.IGNORECASE)
-
-
-def mask_api_key(url: str) -> str:
-    """로그 출력용으로 URL 내 API 키 값을 마스킹한다."""
-    return _KEY_PATTERN.sub(r"\1***", url)
-
 
 class ABSKiprisAPI:
     def __init__(self, **kwargs):

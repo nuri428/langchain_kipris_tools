@@ -19,12 +19,12 @@ class PatentApplicantSearchAPI(ABSKiprisAPI):
                                desc_sort:bool=False)->pd.DataFrame:
         logger.info(f"applicant: {applicant}")
         response = self.common_call(api_url=self.api_url, applicant=applicant,
-                                    docs_start=str(docs_start),
-                                    docs_count=str(docs_count),
+                                    docs_start=docs_start,
+                                    docs_count=docs_count,
                                     patent="true" if patent else "false",
-                                    lastvalue=str(lastvalue),
+                                    lastvalue=lastvalue,
                                     utility="true" if utility else "false",
-                                    sort_spec=str(sort_spec),
+                                    sort_spec=sort_spec,
                                     desc_sort= 'true' if desc_sort else 'false'
                                   )
         patents = get_nested_key_value(response, "response.body.items.PatentUtilityInfo")

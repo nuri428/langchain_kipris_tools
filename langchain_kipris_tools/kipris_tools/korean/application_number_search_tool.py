@@ -2,7 +2,7 @@ from langchain_kipris_tools.kipris_api.korean import PatentApplicationNumberSear
 from langchain_core.tools import BaseTool
 from pydantic import BaseModel, Field
 import typing as t
-import pandas as pd
+from langchain_kipris_tools.kipris_tools.output import to_tool_output
 class PatentApplicationNumberSearchArgs(BaseModel):
     application_number: str = Field(min_length=13,max_length=13, description="Application number is required")
     docs_start: int = Field(1, description="Start index for documents, default is 1")
@@ -20,7 +20,8 @@ class PatentApplicationNumberSearchTool(BaseTool):
     api:PatentApplicationNumberSearchAPI = Field(default_factory=PatentApplicationNumberSearchAPI)
     args_schema:t.Type[BaseModel] = PatentApplicationNumberSearchArgs
     return_direct: bool = False
+    response_format: t.Literal["content", "content_and_artifact"] = "content_and_artifact"
 
-    def _run(self, application_number:str, docs_start:int=1, docs_count:int=10, patent:bool=True, utility:bool=True, lastvalue:str="", sort_spec:str="AD", desc_sort:bool=True)->pd.DataFrame:
+    def _run(self, application_number:str, docs_start:int=1, docs_count:int=10, patent:bool=True, utility:bool=True, lastvalue:str="", sort_spec:str="AD", desc_sort:bool=True)->t.Tuple[str, t.Any]:
         result = self.api.search(application_number, docs_start, docs_count, patent, utility, lastvalue, sort_spec, desc_sort)
-        return result
+        return to_tool_output(result)

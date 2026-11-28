@@ -73,11 +73,11 @@ class PatentFreeSearchAPI(ABSKiprisAPI):
                                   word=word,
                                   patent="true" if patent else "false",
                                   utility="true" if utility else "false",
-                                  docs_start=str(docs_start),
-                                  docs_count=str(docs_count),
-                                  lastvalue=str(lastvalue),
+                                  docs_start=docs_start,
+                                  docs_count=docs_count,
+                                  lastvalue=lastvalue,
                                   desc_sort="true" if desc_sort else "false",
-                                  sort_spec=str(sort_spec),
+                                  sort_spec=sort_spec,
                                   **kwargs)        
         patents = get_nested_key_value(response, "response.body.items.PatentUtilityInfo")
         

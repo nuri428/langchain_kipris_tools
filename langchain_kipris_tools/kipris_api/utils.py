@@ -5,8 +5,16 @@ import xmltodict
 import traceback
 from xml.parsers.expat import ExpatError
 import json
+import re
 from logging import getLogger
 logger = getLogger(__name__)
+
+_KEY_PATTERN = re.compile(r"((?:accessKey|ServiceKey)=)[^&\s'\")]*", re.IGNORECASE)
+
+
+def mask_api_key(text: str) -> str:
+    """URL이나 예외 메시지 안의 API 키 값을 마스킹한다. (requests 예외는 전체 URL을 메시지에 담는다)"""
+    return _KEY_PATTERN.sub(r"\1***", text)
 
 
 def get_nested_key_value(dictionary: t.Dict, nested_key: str, sep: str = ".", default_value=None) -> t.Any:
@@ -74,20 +82,20 @@ def get_response(url: str) -> t.Dict:
         return json_data
 
     except requests.exceptions.Timeout as e:
-        logger.error("timeout:[%s]", e)
+        logger.error("timeout:[%s]", mask_api_key(str(e)))
         return {}
     except requests.exceptions.ConnectionError as e:
-        logger.error("connection Error:[%s]", e)
+        logger.error("connection Error:[%s]", mask_api_key(str(e)))
         return {}
     except requests.exceptions.HTTPError as e:
-        logger.error("http Error:[%s]", e)
+        logger.error("http Error:[%s]", mask_api_key(str(e)))
         return {}
     except requests.exceptions.RequestException as e:
-        logger.error("request Exception Error:[%s]", e)
+        logger.error("request Exception Error:[%s]", mask_api_key(str(e)))
         return {}
     except Exception as e:
-        logger.error("Exception Error:[%s]", e)
+        logger.error("Exception Error:[%s]", mask_api_key(str(e)))
         logger.error("url error [%s]", safe_url)
         logger.error("response status [%s]", getattr(response, "status_code", None))
-        logger.error(traceback.format_exc())
+        logger.error(mask_api_key(traceback.format_exc()))
         return {}

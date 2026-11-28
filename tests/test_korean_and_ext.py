@@ -1,4 +1,5 @@
 """한국 특허 API 나머지, 최상위 도구 모음, NodeTemplate 테스트."""
+import json
 import pytest
 
 from langchain_kipris_tools import LangChainKiprisForeignTools, LangChainKiprisKoreanTools
@@ -108,7 +109,7 @@ def test_foreign_tools_run_and_validate(monkeypatch, name, field):
 
     respond(monkeypatch, {"response": {"body": {"items": {"searchResult": {"t": 1}}}}})
     tool = getattr(pkg, name)()
-    assert len(tool.run({field: "abc"})) == 1
+    assert json.loads(tool.run({field: "abc"})) == [{"t": 1}]
     with pytest.raises(ValueError):
         tool.run({field: ""})
     with pytest.raises(ValueError):

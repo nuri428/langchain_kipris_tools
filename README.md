@@ -211,6 +211,11 @@ Streamlit 예제
     - `langgraph`, `redis`는 선택 의존성으로 분리: `pip install langchain-kipris-tools[langgraph]`
     - 라이선스 표기를 Apache-2.0으로 통일
     - 패키지 관리를 poetry에서 uv로 변경 (PEP 621 `pyproject.toml`, `uv.lock`), `setup.py` 제거, Python 3.10 이상 필요
+    - 리뷰 반영 (주의: 도구 반환 형식 변경)
+        - 도구가 DataFrame 대신 JSON 문자열(content)을 반환하고, 원본 DataFrame/dict는 `ToolMessage.artifact`로 제공 (`tool.invoke(tool_call).artifact`)
+        - 예외 로그에도 API 키가 남지 않도록 마스킹
+        - Redis checkpoint 키의 구성 요소를 퍼센트 인코딩 (thread_id의 `$ * ? [` 등으로 인한 키 충돌/유출 방지)
+        - Optional 인자가 `None`일 때 `"None"`이 전송되던 문제와 `_run` 기본값 불일치 수정
 
 - 2024-12-28 
     - 해외 특허 검색 추가 

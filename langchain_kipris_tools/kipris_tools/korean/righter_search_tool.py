@@ -2,7 +2,7 @@ from langchain_kipris_tools.kipris_api.korean.righter_search_api import PatentRi
 from langchain_core.tools import BaseTool
 from pydantic import BaseModel, Field
 import typing as t
-import pandas as pd
+from langchain_kipris_tools.kipris_tools.output import to_tool_output
 class PatentRighterSearchArgs(BaseModel):
     righter: str = Field(...,min_length=1, max_length=100, description="Righter name is required")
     docs_start: int = Field(1, description="Start index for documents, default is 1")
@@ -20,7 +20,8 @@ class PatentRighterSearchTool(BaseTool):
     api:PatentRighterSearchAPI = Field(default_factory=PatentRighterSearchAPI)
     args_schema:t.Type[BaseModel] = PatentRighterSearchArgs
     return_direct: bool = False
+    response_format: t.Literal["content", "content_and_artifact"] = "content_and_artifact"
 
-    def _run(self, righter:str, docs_start:int=1, docs_count:int=10, patent:bool=True, utility:bool=True, lastvalue:str="", sort_spec:str="AD", desc_sort:bool=True)->pd.DataFrame:
+    def _run(self, righter:str, docs_start:int=1, docs_count:int=10, patent:bool=True, utility:bool=True, lastvalue:str="", sort_spec:str="AD", desc_sort:bool=True)->t.Tuple[str, t.Any]:
         result = self.api.search(righter, docs_start, docs_count, patent, utility, lastvalue, sort_spec, desc_sort)
-        return result
+        return to_tool_output(result)

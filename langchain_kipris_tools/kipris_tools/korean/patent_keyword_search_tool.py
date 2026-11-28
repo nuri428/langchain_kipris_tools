@@ -2,7 +2,7 @@ from langchain_kipris_tools.kipris_api.korean import PatentFreeSearchAPI
 from langchain_core.tools import BaseTool
 from pydantic import BaseModel, Field
 import typing as t
-import pandas as pd
+from langchain_kipris_tools.kipris_tools.output import to_tool_output
 
 class PatentKeywordSearchArgs(BaseModel):   
     word: str = Field("", description="Search query, default is an empty string. if this is empty, then i should ask user to input query.")
@@ -21,8 +21,9 @@ class PatentKeywordSearchTool(BaseTool):
     api:PatentFreeSearchAPI = Field(default_factory=PatentFreeSearchAPI)
     args_schema:t.Type[BaseModel] = PatentKeywordSearchArgs
     return_direct: bool = False
+    response_format: t.Literal["content", "content_and_artifact"] = "content_and_artifact"
 
-    def _run(self, word:str, patent:bool=True, utility:bool=True, lastvalue:str="", docs_start:int=1, docs_count:int=10, desc_sort:bool=True, sort_spec:str="AD")->pd.DataFrame:
+    def _run(self, word:str="", patent:bool=True, utility:bool=True, lastvalue:str="", docs_start:int=1, docs_count:int=10, desc_sort:bool=True, sort_spec:str="AD")->t.Tuple[str, t.Any]:
         result = self.api.search(word, patent=patent, utility=utility, lastvalue=lastvalue, docs_start=docs_start, docs_count=docs_count, sort_spec=sort_spec, desc_sort=desc_sort)
-        return result
+        return to_tool_output(result)
 

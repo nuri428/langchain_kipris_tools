@@ -2,7 +2,7 @@ from langchain_kipris_tools.kipris_api.korean import PatentSearchAPI
 from langchain_core.tools import BaseTool
 from pydantic import BaseModel, Field
 import typing as t
-import pandas as pd
+from langchain_kipris_tools.kipris_tools.output import to_tool_output
 
 class PatentSearchArgs(BaseModel):
     word: str = Field("", description="Search query, default is an empty string. this field can be empty")
@@ -42,12 +42,13 @@ class PatentSearchTool(BaseTool):
     api:PatentSearchAPI = Field(default_factory=PatentSearchAPI)
     args_schema:t.Type[BaseModel] = PatentSearchArgs
     return_direct: bool = False
+    response_format: t.Literal["content", "content_and_artifact"] = "content_and_artifact"
 
-    def _run(self, word:str, patent:bool=True, utility:bool=True, lastvalue:str='', page_no:int=1, num_of_rows:int=10, desc_sort:bool=True, sort_spec:str='AD', **kwargs)->pd.DataFrame:
+    def _run(self, word:str="", patent:bool=True, utility:bool=True, lastvalue:str='', page_no:int=1, num_of_rows:int=10, desc_sort:bool=True, sort_spec:str='AD', **kwargs)->t.Tuple[str, t.Any]:
         # args_schema의 기본값("")이 항상 kwargs로 넘어오므로, 값이 있는 필드만 센다.
         kwargs = {k: v for k, v in kwargs.items() if v not in (None, "")}
         if not word and not kwargs:
             raise ValueError("you must provide word or other search fields")
 
         result = self.api.search(word=word, patent=patent, utility=utility, lastvalue=lastvalue, page_no=page_no, num_of_rows=num_of_rows, desc_sort=desc_sort, sort_spec=sort_spec, **kwargs)
-        return result
+        return to_tool_output(result)

@@ -1,7 +1,6 @@
 """네트워크 없이 동작하는 단위 테스트 (get_response를 모킹)."""
 import logging
 
-import pandas as pd
 import pytest
 
 from langchain_kipris_tools.kipris_api import abs_class
@@ -89,7 +88,7 @@ def test_patent_search_tool_accepts_none_fields(monkeypatch, captured):
     monkeypatch.setenv("KIPRIS_API_KEY", "k")
     tool = KoreanPatentSearchTool()
     result = tool.run({"word": "", "applicant": "현대자동차", "inventor": None})
-    assert isinstance(result, pd.DataFrame)
+    assert result == "[]"  # LLM에는 JSON 문자열이 전달된다
     assert "applicant=" in captured[0] and "inventor" not in captured[0]
 
 
