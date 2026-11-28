@@ -6,7 +6,7 @@ from langchain_kipris_tools.kipris_tools.output import to_tool_output
 from langchain_kipris_tools.kipris_api.foreign.code import count_dict, sort_field_dict
 
 class ForeignPatentFreeSearchArgs(BaseModel):
-    free: str = Field("", description="Search query, if query has whitespace then transform to web encoding. default is an empty string. this value should be english or collection_values's value if this is empty, then i should ask user to input query.")
+    free: str = Field("", description="Search query, default is an empty string. this value should be english or collection_values's value if this is empty, then i should ask user to input query.")
     current_page: t.Optional[int] = Field(1, description="Current page number")
     sort_field: t.Optional[str] = Field("AD", description="Sort field")
     sort_state: t.Optional[bool] = Field(True, description="Sort state")
@@ -19,6 +19,7 @@ class ForeignPatentFreeSearchTool(BaseTool):
     args_schema:t.Type[BaseModel] = ForeignPatentFreeSearchArgs
     return_direct: bool = False
     response_format: t.Literal["content", "content_and_artifact"] = "content_and_artifact"
+    handle_tool_error: bool = True
 
     def _run(self, free:str="", 
              current_page:int=1,

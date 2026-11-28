@@ -4,6 +4,7 @@ import requests
 import xmltodict
 import traceback
 from xml.parsers.expat import ExpatError
+from langchain_core.tools import ToolException
 import json
 import re
 from logging import getLogger
@@ -51,51 +52,69 @@ def get_nested_key_value(dictionary: t.Dict, nested_key: str, sep: str = ".", de
         logger.error(e)
         return default_value
 
-def get_response(url: str) -> t.Dict:
-    """_summary_
-        url을 입력 받아서 해당 url에 대한 get 요청을 보내고, 결과를 json으로 반환함.
-    Args:
-        url (str): url 주소
+DEFAULT_TIMEOUT = 30  # seconds
 
-    Returns:
-        t.Any: url에 대한 get 요청 결과 json
+
+class KiprisAPIError(ToolException):
+    """KIPRIS API 호출 실패 (네트워크/HTTP/파싱/서비스 오류).
+
+    ToolException이므로 도구에서 handle_tool_error=True 이면 에이전트가 죽지 않고
+    오류 메시지가 LLM에게 전달된다. 메시지에는 API 키가 포함되지 않는다.
     """
 
-    response = None
-    safe_url = url.split("?", 1)[0]  # 쿼리스트링에는 API 키가 포함되므로 로그에는 경로만 남긴다.
+
+def _check_service_header(json_data: t.Dict, safe_url: str) -> None:
+    """응답 헤더가 명시적으로 실패(successYN=N)를 알리면 예외를 올린다."""
+    header = get_nested_key_value(json_data, "response.header")
+    if isinstance(header, dict) and str(header.get("successYN", "")).upper() == "N":
+        code = header.get("resultCode", "")
+        message = header.get("resultMsg", "")
+        raise KiprisAPIError(f"KIPRIS service error [{code}] {message} ({safe_url})")
+
+
+def get_response(url: str, timeout: float = DEFAULT_TIMEOUT) -> t.Dict:
+    """url에 GET 요청을 보내고 XML 응답을 dict로 반환한다.
+
+    Args:
+        url (str): 요청 URL (API 키 포함 가능)
+        timeout (float): 타임아웃(초)
+
+    Returns:
+        t.Dict: 응답 dict
+
+    Raises:
+        KiprisAPIError: 네트워크 오류, HTTP 오류, XML이 아닌 응답, 서비스가 명시한 실패.
+            "결과 없음"은 오류가 아니며 정상 응답으로 반환된다.
+    """
+    safe_url = url.split("?", 1)[0]  # 쿼리스트링에는 API 키가 포함되므로 경로만 남긴다.
     try:
         key_str = datetime.datetime.strftime(datetime.datetime.now(), "%H:%M:%S")
 
         with requests.Session() as sess:
-            response = sess.get(url, timeout=300)
+            response = sess.get(url, timeout=timeout)
             response.raise_for_status()
             response_text = response.text
         try:
             dict_type = xmltodict.parse(response_text)
         except ExpatError:
-            logger.error("response is not xml [%s] response [%s]", safe_url, response_text[:100])
-            return {}
+            raise KiprisAPIError(
+                f"response is not xml ({safe_url}) response: {mask_api_key(response_text[:100])}"
+            ) from None
         json_data = json.loads(json.dumps(dict_type))
         result_header = get_nested_key_value(json_data, "response.header", default_value="")
-        logger.info("__kipris__:[%s]:[%s] :result header : [%s]",
-                    key_str, safe_url, result_header)
+        logger.info("__kipris__:[%s]:[%s] :result header : [%s]", key_str, safe_url, result_header)
+        _check_service_header(json_data, safe_url)
         return json_data
 
-    except requests.exceptions.Timeout as e:
-        logger.error("timeout:[%s]", mask_api_key(str(e)))
-        return {}
-    except requests.exceptions.ConnectionError as e:
-        logger.error("connection Error:[%s]", mask_api_key(str(e)))
-        return {}
-    except requests.exceptions.HTTPError as e:
-        logger.error("http Error:[%s]", mask_api_key(str(e)))
-        return {}
+    except KiprisAPIError:
+        raise
     except requests.exceptions.RequestException as e:
-        logger.error("request Exception Error:[%s]", mask_api_key(str(e)))
-        return {}
+        # requests 예외 메시지에는 전체 URL(API 키 포함)이 들어 있으므로 마스킹하고 원인 연쇄는 끊는다.
+        message = f"{type(e).__name__}: {mask_api_key(str(e))}"
+        logger.error("request error [%s]: %s", safe_url, message)
+        raise KiprisAPIError(message) from None
     except Exception as e:
-        logger.error("Exception Error:[%s]", mask_api_key(str(e)))
-        logger.error("url error [%s]", safe_url)
-        logger.error("response status [%s]", getattr(response, "status_code", None))
-        logger.error(mask_api_key(traceback.format_exc()))
-        return {}
+        message = f"{type(e).__name__}: {mask_api_key(str(e))}"
+        logger.error("unexpected error [%s]: %s", safe_url, message)
+        logger.debug(mask_api_key(traceback.format_exc()))
+        raise KiprisAPIError(message) from None

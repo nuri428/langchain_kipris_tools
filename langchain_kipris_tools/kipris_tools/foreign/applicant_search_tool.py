@@ -22,6 +22,7 @@ class ForeignPatentApplicantSearchTool(BaseTool):
     args_schema:t.Type[BaseModel] = ForeignPatentApplicantSearchArgs
     return_direct: bool = False
     response_format: t.Literal["content", "content_and_artifact"] = "content_and_artifact"
+    handle_tool_error: bool = True
 
     def _run(self, applicant:str="", 
              current_page:int=1,

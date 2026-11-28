@@ -1,18 +1,32 @@
 import os
 import typing as t
+import re
 import urllib.parse
-from langchain_kipris_tools.kipris_api.utils import get_response, mask_api_key
+from langchain_kipris_tools.kipris_api.utils import get_response, mask_api_key  # noqa: F401
 from dotenv import load_dotenv
-from stringcase import camelcase
 
 import logging
 
 # 라이브러리에서 logging.basicConfig()를 호출하면 사용자의 로깅 설정을 덮어쓰므로 호출하지 않는다.
 logger = logging.getLogger(__name__)
-load_dotenv()
+
+
+def camelcase(name: str) -> str:
+    """snake_case 이름을 camelCase로 변환한다. (예: docs_start -> docsStart, rightHoler -> rightHoler)"""
+    name = re.sub(r"^[\-_.]", "", str(name))
+    if not name:
+        return name
+    return name[0].lower() + re.sub(r"[\-_.\s]([a-z])", lambda m: m.group(1).upper(), name[1:])
+
+
+def encode_api_key(api_key: str) -> str:
+    """API 키를 URL 안전하게 인코딩한다. 이미 인코딩된 키는 이중 인코딩하지 않는다."""
+    return urllib.parse.quote(urllib.parse.unquote(api_key), safe="")
+
 
 class ABSKiprisAPI:
     def __init__(self, **kwargs):
+        load_dotenv()  # import 시점이 아니라 키가 필요한 시점에 .env를 읽는다.
         self.api_key = kwargs.get("api_key") or os.getenv("KIPRIS_API_KEY")
         if not self.api_key:
             raise ValueError("KIPRIS_API_KEY is not set you must set KIPRIS_API_KEY in .env file or pass api_key to constructor ")
@@ -39,7 +53,7 @@ class ABSKiprisAPI:
             for k, v in params.items()
             if v is not None and v != ""
         ]
-        pairs.append(f"{api_key_field}={self.api_key}")
+        pairs.append(f"{api_key_field}={encode_api_key(self.api_key)}")
         full_url = f"{api_url}?{'&'.join(pairs)}"
         logger.info(mask_api_key(full_url))
         return get_response(full_url)

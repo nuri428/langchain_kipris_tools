@@ -22,7 +22,6 @@ dependencies = [
     "xmltodict>=0.14.2",
     "pandas>=2.2.3",
     "python-dotenv>=1.0.1",
-    "stringcase>=1.2.0",
 ]
 
 [project.optional-dependencies]
@@ -41,6 +40,7 @@ dev = [
     "mypy>=1.13.0",
     "black>=24.10.0",
     "pre-commit>=4.0.1",
+    "ruff>=0.8",
     "fakeredis>=2.41.0",
     "pytest-cov>=7.1.0",
     "pytest-asyncio>=1.5.0",
@@ -55,7 +55,7 @@ examples = [
 default-groups = ["dev"]
 
 [build-system]
-requires = ["setuptools>=75"]
+requires = ["setuptools>=77"]  # license-files(PEP 639) 지원
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
@@ -65,3 +65,11 @@ include = ["langchain_kipris_tools*"]
 testpaths = ["tests"]
 asyncio_mode = "strict"
 asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F"]
+# 한국어 docstring/설명 문자열이 길어 줄 길이 규칙은 적용하지 않는다.
+ignore = ["E501"]

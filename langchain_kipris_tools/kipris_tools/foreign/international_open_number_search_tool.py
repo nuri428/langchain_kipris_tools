@@ -19,6 +19,7 @@ class ForeignPatentInternationalOpenNumberSearchTool(BaseTool):
     args_schema:t.Type[BaseModel] = ForeignPatentInternationalOpenNumberSearchArgs
     return_direct: bool = False
     response_format: t.Literal["content", "content_and_artifact"] = "content_and_artifact"
+    handle_tool_error: bool = True
 
     def _run(self, international_open_number:str="", 
              current_page:int=1,

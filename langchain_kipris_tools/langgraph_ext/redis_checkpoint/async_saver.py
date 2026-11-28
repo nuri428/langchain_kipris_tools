@@ -17,36 +17,58 @@ from .util import (
     _as_str,
     _dump_checkpoint,
     _dump_writes,
-    _filter_keys,
+    _ensure_bytes_connection,
+    _id_range,
     _load_writes,
     _make_redis_checkpoint_key,
-    _make_redis_checkpoint_writes_key,
+    _make_redis_index_key,
+    _make_redis_writes_index_key,
     _matches_filter,
     _parse_redis_checkpoint_data,
-    _parse_redis_checkpoint_key,
     _parse_redis_checkpoint_writes_key,
+    _parse_redis_index_key,
 )
 
 
 class AsyncRedisSaver(BaseCheckpointSaver):
-    """Async Redis 기반 checkpoint saver. (연결은 decode_responses=False 여야 한다)"""
+    """Async Redis 기반 checkpoint saver.
+
+    - 연결은 `decode_responses=False`(기본값)여야 한다.
+    - (thread, ns)별 sorted set 인덱스로 최신/목록 조회를 하므로 `KEYS`로 전체 키스페이스를 훑지 않는다.
+      (`config=None` 목록 조회와 `delete_thread`만 비블로킹 `SCAN`을 사용한다)
+    - `ttl`(초)을 지정하면 저장하는 모든 키에 만료 시간을 설정한다.
+    """
 
     conn: AsyncRedis
 
-    def __init__(self, conn: AsyncRedis):
+    def __init__(self, conn: AsyncRedis, *, ttl: Optional[int] = None):
         super().__init__()
+        _ensure_bytes_connection(conn)
         self.conn = conn
+        self.ttl = ttl
 
     @classmethod
     @asynccontextmanager
     async def from_conn_info(
-        cls, *, host: str, port: int, db: int
+        cls,
+        *,
+        host: str,
+        port: int,
+        db: int,
+        password: Optional[str] = None,
+        ssl: bool = False,
+        ttl: Optional[int] = None,
     ) -> AsyncIterator["AsyncRedisSaver"]:
-        conn = AsyncRedis(host=host, port=port, db=db)
+        conn = AsyncRedis(host=host, port=port, db=db, password=password, ssl=ssl)
         try:
-            yield cls(conn)
+            yield cls(conn, ttl=ttl)
         finally:
             await conn.aclose()
+
+    def _expire(self, pipe: Any, *keys: str) -> None:
+        if self.ttl:
+            for key in keys:
+                pipe.expire(key, self.ttl)
 
     async def aput(
         self,
@@ -61,9 +83,14 @@ class AsyncRedisSaver(BaseCheckpointSaver):
         checkpoint_ns = configurable.get("checkpoint_ns", "")
         checkpoint_id = checkpoint["id"]
         key = _make_redis_checkpoint_key(thread_id, checkpoint_ns, checkpoint_id)
+        index_key = _make_redis_index_key(thread_id, checkpoint_ns)
 
         data = _dump_checkpoint(self.serde, checkpoint, metadata, configurable.get("checkpoint_id"))
-        await self.conn.hset(key, mapping=data)
+        pipe = self.conn.pipeline()  # MULTI/EXEC: 체크포인트와 인덱스를 함께 반영한다
+        pipe.hset(key, mapping=data)
+        pipe.zadd(index_key, {checkpoint_id: 0})
+        self._expire(pipe, key, index_key)
+        await pipe.execute()
         return {
             "configurable": {
                 "thread_id": thread_id,
@@ -81,20 +108,24 @@ class AsyncRedisSaver(BaseCheckpointSaver):
     ) -> None:
         """체크포인트에 연결된 중간 write를 저장한다."""
         configurable = config["configurable"]
+        thread_id = configurable["thread_id"]
+        checkpoint_ns = configurable.get("checkpoint_ns", "")
+        checkpoint_id = configurable["checkpoint_id"]
         overwrite, items = _dump_writes(
-            self.serde,
-            configurable["thread_id"],
-            configurable.get("checkpoint_ns", ""),
-            configurable["checkpoint_id"],
-            task_id,
-            writes,
+            self.serde, thread_id, checkpoint_ns, checkpoint_id, task_id, writes
         )
+        windex_key = _make_redis_writes_index_key(thread_id, checkpoint_ns, checkpoint_id)
+        pipe = self.conn.pipeline()  # 모든 필드를 한 트랜잭션으로 반영 (hsetnx도 원자적으로 묶인다)
         for key, data in items:
             if overwrite:
-                await self.conn.hset(key, mapping=data)  # 기존 값을 덮어쓴다
+                pipe.hset(key, mapping=data)  # 기존 값을 덮어쓴다
             else:
                 for field, value in data.items():  # 기존 값을 보존한다
-                    await self.conn.hsetnx(key, field, value)
+                    pipe.hsetnx(key, field, value)
+            pipe.sadd(windex_key, key)
+            self._expire(pipe, key)
+        self._expire(pipe, windex_key)
+        await pipe.execute()
 
     async def aget_tuple(self, config: RunnableConfig) -> Optional[CheckpointTuple]:
         """config의 checkpoint_id(없으면 최신) 체크포인트를 반환한다."""
@@ -103,16 +134,49 @@ class AsyncRedisSaver(BaseCheckpointSaver):
         checkpoint_id = get_checkpoint_id(config)
         checkpoint_ns = configurable.get("checkpoint_ns", "")
 
-        checkpoint_key = await self._aget_checkpoint_key(thread_id, checkpoint_ns, checkpoint_id)
-        if not checkpoint_key:
-            return None
+        if not checkpoint_id:
+            latest = await self.conn.zrevrange(_make_redis_index_key(thread_id, checkpoint_ns), 0, 0)
+            if not latest:
+                return None
+            checkpoint_id = _as_str(latest[0])
+        return await self._aload_tuple(thread_id, checkpoint_ns, checkpoint_id)
 
-        checkpoint_data = await self.conn.hgetall(checkpoint_key)
-        checkpoint_id = checkpoint_id or _parse_redis_checkpoint_key(checkpoint_key)["checkpoint_id"]
+    async def _aload_tuple(
+        self, thread_id: str, checkpoint_ns: str, checkpoint_id: str
+    ) -> Optional[CheckpointTuple]:
+        key = _make_redis_checkpoint_key(thread_id, checkpoint_ns, checkpoint_id)
+        data = await self.conn.hgetall(key)
+        if not data or b"checkpoint" not in data or b"metadata" not in data:
+            return None  # 없거나 TTL로 만료된 체크포인트
         pending_writes = await self._aload_pending_writes(thread_id, checkpoint_ns, checkpoint_id)
-        return _parse_redis_checkpoint_data(
-            self.serde, checkpoint_key, checkpoint_data, pending_writes=pending_writes
-        )
+        return _parse_redis_checkpoint_data(self.serde, key, data, pending_writes=pending_writes)
+
+    async def _acandidates(
+        self, config: Optional[RunnableConfig], before: Optional[RunnableConfig]
+    ) -> List[Tuple[str, str, str]]:
+        """(thread_id, checkpoint_ns, checkpoint_id) 후보를 checkpoint_id 내림차순(최신순)으로 반환한다."""
+        configurable = config["configurable"] if config else {}
+        thread_id = configurable.get("thread_id")
+        # config가 없으면 thread/ns 모두 와일드카드(None)로 전체를 대상으로 한다.
+        checkpoint_ns = configurable.get("checkpoint_ns", "") if config else None
+
+        if thread_id is not None and checkpoint_ns is not None:
+            index_keys = [_make_redis_index_key(thread_id, checkpoint_ns)]
+        else:
+            pattern = _make_redis_index_key(thread_id, checkpoint_ns)
+            index_keys = [_as_str(k) async for k in self.conn.scan_iter(match=pattern)]
+
+        wanted = configurable.get("checkpoint_id")
+        max_id, min_id = _id_range(before)
+        found: List[Tuple[str, str, str]] = []
+        for index_key in index_keys:
+            thread, ns = _parse_redis_index_key(index_key)
+            for cid in await self.conn.zrevrangebylex(index_key, max_id, min_id):
+                cid = _as_str(cid)
+                if wanted is None or cid == wanted:
+                    found.append((thread, ns, cid))
+        found.sort(key=lambda c: c[2], reverse=True)
+        return found
 
     async def alist(
         self,
@@ -123,53 +187,44 @@ class AsyncRedisSaver(BaseCheckpointSaver):
         limit: Optional[int] = None,
     ) -> AsyncIterator[CheckpointTuple]:
         """체크포인트를 최신순으로 나열한다. config가 None이면 모든 thread를 대상으로 한다."""
-        configurable = config["configurable"] if config else {}
-        # config가 없으면 thread/ns 모두 와일드카드(None)로 전체를 대상으로 한다.
-        thread_id = configurable.get("thread_id")
-        checkpoint_ns = configurable.get("checkpoint_ns", "") if config else None
-        pattern = _make_redis_checkpoint_key(thread_id, checkpoint_ns, None)
-
+        if limit is not None and limit <= 0:
+            return
+        # metadata 필터는 조회 후에 적용되므로, limit은 필터를 통과한 건수 기준으로 센다.
         count = 0
-        for key in _filter_keys(await self.conn.keys(pattern), before, None):
-            data = await self.conn.hgetall(key)
-            if not (data and b"checkpoint" in data and b"metadata" in data):
-                continue
-            parsed = _parse_redis_checkpoint_key(key)
-            pending_writes = await self._aload_pending_writes(
-                parsed["thread_id"], parsed["checkpoint_ns"], parsed["checkpoint_id"]
-            )
-            item = _parse_redis_checkpoint_data(self.serde, key, data, pending_writes=pending_writes)
+        for thread, ns, cid in await self._acandidates(config, before):
+            item = await self._aload_tuple(thread, ns, cid)
             if item is None or not _matches_filter(item.metadata, filter):
                 continue
             yield item
             count += 1
-            if limit and count >= limit:
+            if limit is not None and count >= limit:
                 return
+
+    async def adelete_thread(self, thread_id: str) -> None:
+        """thread의 모든 체크포인트, writes, 인덱스를 삭제한다."""
+        index_keys = [
+            _as_str(k) async for k in self.conn.scan_iter(match=_make_redis_index_key(thread_id, None))
+        ]
+        for index_key in index_keys:
+            thread, ns = _parse_redis_index_key(index_key)
+            pipe = self.conn.pipeline()
+            for cid in await self.conn.zrange(index_key, 0, -1):
+                cid = _as_str(cid)
+                windex_key = _make_redis_writes_index_key(thread, ns, cid)
+                for write_key in await self.conn.smembers(windex_key):
+                    pipe.delete(_as_str(write_key))
+                pipe.delete(windex_key, _make_redis_checkpoint_key(thread, ns, cid))
+            pipe.delete(index_key)
+            await pipe.execute()
 
     async def _aload_pending_writes(
         self, thread_id: str, checkpoint_ns: str, checkpoint_id: str
     ) -> List[PendingWrite]:
-        writes_key = _make_redis_checkpoint_writes_key(
-            thread_id, checkpoint_ns, checkpoint_id, None, None
-        )
-        matching_keys = [_as_str(k) for k in await self.conn.keys(pattern=writes_key)]
+        windex_key = _make_redis_writes_index_key(thread_id, checkpoint_ns, checkpoint_id)
+        write_keys = [_as_str(k) for k in await self.conn.smembers(windex_key)]
         parsed = sorted(
-            ((_parse_redis_checkpoint_writes_key(k), k) for k in matching_keys),
-            key=lambda x: x[0]["idx"],
+            ((_parse_redis_checkpoint_writes_key(k), k) for k in write_keys),
+            key=lambda x: (x[0]["task_id"], x[0]["idx"]),
         )
-        return _load_writes(
-            self.serde,
-            {(p["task_id"], p["idx"]): await self.conn.hgetall(k) for p, k in parsed},
-        )
-
-    async def _aget_checkpoint_key(
-        self, thread_id: str, checkpoint_ns: str, checkpoint_id: Optional[str]
-    ) -> Optional[str]:
-        """체크포인트의 Redis 키를 결정한다. checkpoint_id가 없으면 최신 키를 쓴다."""
-        if checkpoint_id:
-            return _make_redis_checkpoint_key(thread_id, checkpoint_ns, checkpoint_id)
-
-        keys = _filter_keys(
-            await self.conn.keys(_make_redis_checkpoint_key(thread_id, checkpoint_ns, None)), None, 1
-        )
-        return keys[0] if keys else None
+        loaded = {(p["task_id"], p["idx"]): await self.conn.hgetall(k) for p, k in parsed}
+        return _load_writes(self.serde, {k: v for k, v in loaded.items() if v})  # 만료된 write 제외

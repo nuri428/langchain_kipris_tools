@@ -18,8 +18,8 @@ REDIS_KEY_SEPARATOR = "$"
 RedisKey = Union[str, bytes]
 
 
-def _as_str(value: RedisKey) -> str:
-    return value.decode() if isinstance(value, bytes) else value
+def _as_str(value: Any) -> str:
+    return value.decode() if isinstance(value, bytes) else str(value)
 
 
 def _enc(part: Optional[str]) -> str:
@@ -84,21 +84,37 @@ def _parse_redis_checkpoint_writes_key(redis_key: str) -> Dict[str, Any]:
     }
 
 
-def _filter_keys(
-    keys: Sequence[RedisKey], before: Optional[RunnableConfig], limit: Optional[int]
-) -> List[str]:
-    """체크포인트 키를 checkpoint_id 내림차순(최신순)으로 정렬하고 before/limit을 적용한다."""
-    str_keys = [_as_str(k) for k in keys]
-    if before:
-        before_id = before["configurable"]["checkpoint_id"]
-        str_keys = [
-            k for k in str_keys if _parse_redis_checkpoint_key(k)["checkpoint_id"] < before_id
-        ]
+def _make_redis_index_key(thread_id: Optional[str], checkpoint_ns: Optional[str]) -> str:
+    """(thread, ns) 별 체크포인트 id 인덱스(sorted set) 키. None은 와일드카드(SCAN 패턴용)."""
+    return REDIS_KEY_SEPARATOR.join(["index", _enc(thread_id), _enc(checkpoint_ns)])
 
-    str_keys.sort(key=lambda k: _parse_redis_checkpoint_key(k)["checkpoint_id"], reverse=True)
-    if limit:
-        str_keys = str_keys[:limit]
-    return str_keys
+
+def _parse_redis_index_key(redis_key: str) -> Tuple[str, str]:
+    namespace, thread_id, checkpoint_ns = redis_key.split(REDIS_KEY_SEPARATOR)
+    if namespace != "index":
+        raise ValueError("Expected index key to start with 'index'")
+    return unquote(thread_id), unquote(checkpoint_ns)
+
+
+def _make_redis_writes_index_key(thread_id: str, checkpoint_ns: str, checkpoint_id: str) -> str:
+    """체크포인트별 pending writes 키 목록(set)의 키."""
+    return REDIS_KEY_SEPARATOR.join(
+        ["windex", _enc(thread_id), _enc(checkpoint_ns), _enc(checkpoint_id)]
+    )
+
+
+def _id_range(before: Optional[RunnableConfig]) -> Tuple[str, str]:
+    """ZREVRANGEBYLEX의 (max, min). before가 있으면 해당 checkpoint_id 미만만 포함한다."""
+    if before:
+        return "(" + before["configurable"]["checkpoint_id"], "-"
+    return "+", "-"
+
+
+def _ensure_bytes_connection(conn: Any) -> None:
+    """decode_responses=True 연결은 hash 필드를 str로 돌려줘 역직렬화가 깨지므로 생성 시점에 거부한다."""
+    kwargs = getattr(getattr(conn, "connection_pool", None), "connection_kwargs", {})
+    if kwargs.get("decode_responses"):
+        raise ValueError("Redis connection must use decode_responses=False")
 
 
 def _dump_checkpoint(

@@ -216,6 +216,11 @@ Streamlit 예제
         - 예외 로그에도 API 키가 남지 않도록 마스킹
         - Redis checkpoint 키의 구성 요소를 퍼센트 인코딩 (thread_id의 `$ * ? [` 등으로 인한 키 충돌/유출 방지)
         - Optional 인자가 `None`일 때 `"None"`이 전송되던 문제와 `_run` 기본값 불일치 수정
+        - API 오류를 `KiprisAPIError`(ToolException)로 전파하고 도구는 오류 메시지를 LLM에 전달 (빈 결과와 구분). 서비스가 `successYN=N`을 돌려줄 때도 오류로 처리
+        - Redis saver: `KEYS` 대신 (thread, ns)별 sorted set 인덱스 사용, `delete_thread`/`adelete_thread`, `ttl` 옵션, `limit=0`/`checkpoint_id` 처리, `decode_responses=True` 거부
+        - 입력 검증 추가(`docs_start>=1`, `docs_count` 1~30, `sort_spec`/`lastvalue` 코드값), API 키 URL 인코딩, 타임아웃 기본 30초
+        - `desc_sort` API 기본값을 도구와 같은 True(최신순)로 통일, 도구 이름 `patent_applicant_search` -> `korean_patent_applicant_search` (주의: 이름 변경)
+        - `stringcase` 의존성 제거, 버전은 패키지 메타데이터에서 읽음, `load_dotenv()`는 import 시점이 아니라 API 객체 생성 시점에 실행
 
 - 2024-12-28 
     - 해외 특허 검색 추가 

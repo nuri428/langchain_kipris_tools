@@ -17,7 +17,7 @@ class PatentRighterSearchAPI(ABSKiprisAPI):
                                utility:bool=True,
                                lastvalue:str="",
                                sort_spec:str="AD",
-                               desc_sort:bool=False)->pd.DataFrame:
+                               desc_sort:bool=True)->pd.DataFrame:
         logger.info(f"rightHoler: {rightHoler}")
         
         response = self.common_call(api_url=self.api_url, rightHoler=rightHoler,

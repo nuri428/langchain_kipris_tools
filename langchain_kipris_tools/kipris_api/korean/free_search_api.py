@@ -27,7 +27,7 @@ class PatentFreeSearchAPI(ABSKiprisAPI):
                 lastvalue:str="",
                 docs_start:int=1,
                 docs_count:int=10,
-                desc_sort:bool=False,
+                desc_sort:bool=True,
                 sort_spec:str="AD",
                 **kwargs)->pd.DataFrame:
         """_summary_
@@ -39,7 +39,7 @@ class PatentFreeSearchAPI(ABSKiprisAPI):
             lastvalue (str, optional): 발명/특허의 상태 코드 검색 Defaults to "".
             docs_start (int, optional): 조회 시작 위치. Defaults to 1.
             docs_count (int, optional): 조회 건수. Defaults to 10.
-            desc_sort (bool, optional): 내림차순 정렬. Defaults to False.
+            desc_sort (bool, optional): 내림차순 정렬(최신순). Defaults to True.
             sort_spec (str, optional): 정렬 기준. Defaults to "AD".
             **kwargs: 추가 키워드 인자
                 invention_title (str, optional): 발명의 제목에서 검색시 키워드.

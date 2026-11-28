@@ -54,8 +54,10 @@ def test_exception_logs_never_contain_api_key(monkeypatch, caplog, outcome):
 
     monkeypatch.setattr(requests.Session, "get", fake_get)
     with caplog.at_level(logging.DEBUG):
-        assert utils.get_response(URL) == {}
+        with pytest.raises(utils.KiprisAPIError) as exc:
+            utils.get_response(URL)
     assert "SECRET" not in caplog.text and "abc==" not in caplog.text
+    assert "SECRET" not in str(exc.value) and exc.value.__cause__ is None
 
 
 def test_mask_api_key_keeps_surrounding_text():
@@ -211,3 +213,151 @@ async def test_async_threads_are_isolated_and_roundtrip():
     assert [c async for c in saver.alist(_cfg("zz*"))] == []
     listed = {c.config["configurable"]["thread_id"] async for c in saver.alist(None)}
     assert listed == set(TRICKY_THREADS)
+
+
+# ---- API 오류가 에이전트를 죽이지 않고 LLM에 전달된다 ----
+def test_tool_turns_api_error_into_message(monkeypatch):
+    def boom(self, url, timeout=None):
+        raise requests.exceptions.ConnectionError(f"refused for url: {URL}")
+
+    monkeypatch.setattr(requests.Session, "get", boom)
+    tool = KoreanPatentKeywordSearchTool()
+    msg = tool.invoke(_tool_call(tool.name, {"word": "배터리"}))
+    assert "ConnectionError" in msg.content and "SECRET" not in msg.content
+
+
+# ---- 입력 검증 ----
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"word": "a", "docs_count": 0},
+        {"word": "a", "docs_start": 0},
+        {"word": "a", "sort_spec": "XX&a=b"},
+        {"word": "a", "lastvalue": "Z"},
+    ],
+)
+def test_keyword_args_are_validated(args):
+    from pydantic import ValidationError
+
+    from langchain_kipris_tools.kipris_tools.korean.patent_keyword_search_tool import PatentKeywordSearchArgs
+
+    with pytest.raises(ValidationError):
+        PatentKeywordSearchArgs(**args)
+
+
+def test_applicant_docs_count_range():
+    from pydantic import ValidationError
+
+    from langchain_kipris_tools.kipris_tools.korean.applicant_search_tool import PatentApplicantSearchArgs
+
+    assert PatentApplicantSearchArgs(applicant="삼성", docs_count=30).docs_count == 30
+    with pytest.raises(ValidationError):
+        PatentApplicantSearchArgs(applicant="삼성", docs_count=31)
+
+
+# ---- API 키 인코딩 / camelcase / 키별 도구 / 버전 ----
+def test_api_key_is_encoded_once(monkeypatch):
+    urls = []
+    monkeypatch.setattr(abs_class, "get_response", lambda url, **kw: urls.append(url) or {})
+    for raw in ("SECRET+KEY/abc==", "SECRET%2BKEY%2Fabc%3D%3D"):
+        abs_class.ABSKiprisAPI(api_key=raw).common_call("http://x/y", word="a")
+        assert urls[-1].endswith("accessKey=SECRET%2BKEY%2Fabc%3D%3D")
+
+
+def test_camelcase_without_stringcase():
+    assert abs_class.camelcase("docs_start") == "docsStart"
+    assert abs_class.camelcase("rightHoler") == "rightHoler"
+    assert abs_class.camelcase("international_open_number") == "internationalOpenNumber"
+
+
+def test_tool_collections_use_their_own_keys(monkeypatch):
+    from langchain_kipris_tools import LangChainKiprisKoreanTools
+
+    monkeypatch.delenv("KIPRIS_API_KEY", raising=False)
+    a, b = LangChainKiprisKoreanTools(), LangChainKiprisKoreanTools()
+    a.set_api_key("key-a")
+    b.set_api_key("key-b")
+    assert {t.api.api_key for t in a.get_tools()} == {"key-a"}
+    assert {t.api.api_key for t in b.get_tools()} == {"key-b"}  # 마지막 set_api_key가 전역으로 덮어쓰지 않는다
+
+
+def test_version_comes_from_package_metadata():
+    import langchain_kipris_tools
+
+    from importlib.metadata import version
+
+    assert langchain_kipris_tools.__version__ == version("langchain-kipris-tools")
+
+
+# ---- Redis: 인덱스/삭제/TTL/제한 ----
+def test_redis_limit_zero_and_checkpoint_id_in_config():
+    saver = RedisSaver(fakeredis.FakeRedis())
+    for i, cid in enumerate(["001", "002", "003"]):
+        saver.put(_cfg("t"), _cp(cid), {"step": i}, {})
+    assert list(saver.list(_cfg("t"), limit=0)) == []
+    only = list(saver.list(_cfg("t", cid="002")))
+    assert [c.config["configurable"]["checkpoint_id"] for c in only] == ["002"]
+
+
+def test_redis_never_uses_keys_command(monkeypatch):
+    conn = fakeredis.FakeRedis()
+    monkeypatch.setattr(type(conn), "keys", lambda *a, **k: (_ for _ in ()).throw(AssertionError("KEYS used")))
+    saver = RedisSaver(conn)
+    saver.put(_cfg("t"), _cp("001"), {"step": 0}, {})
+    saver.put_writes(_cfg("t", cid="001"), [("c", 1)], "task")
+    assert saver.get_tuple(_cfg("t")) is not None
+    assert len(list(saver.list(_cfg("t")))) == 1
+    assert len(list(saver.list(None))) == 1
+    saver.delete_thread("t")
+
+
+def test_redis_delete_thread_removes_everything():
+    conn = fakeredis.FakeRedis()
+    saver = RedisSaver(conn)
+    for thread in ("t", "other"):
+        saver.put(_cfg(thread), _cp("001"), {"step": 0}, {})
+        saver.put(_cfg(thread, ns="child"), _cp("002"), {"step": 0}, {})
+        saver.put_writes(_cfg(thread, cid="001"), [("c", 1)], "task")
+    saver.delete_thread("t")
+    assert saver.get_tuple(_cfg("t")) is None and saver.get_tuple(_cfg("t", ns="child")) is None
+    assert all(b"$t$" not in k and not k.endswith(b"$t") for k in conn.keys("*"))
+    assert saver.get_tuple(_cfg("other")) is not None  # 다른 스레드는 보존
+    assert saver.get_tuple(_cfg("other", cid="001")).pending_writes
+
+
+def test_redis_ttl_applies_to_all_keys_and_expired_is_skipped():
+    conn = fakeredis.FakeRedis()
+    saver = RedisSaver(conn, ttl=60)
+    saver.put(_cfg("t"), _cp("001"), {"step": 0}, {})
+    saver.put_writes(_cfg("t", cid="001"), [("c", 1)], "task")
+    keys = conn.keys("*")
+    assert keys and all(0 < conn.ttl(k) <= 60 for k in keys)
+    conn.delete(b"checkpoint$t$$001")  # 체크포인트만 만료된 상황: 인덱스에 남은 id는 건너뛴다
+    assert saver.get_tuple(_cfg("t")) is None and list(saver.list(_cfg("t"))) == []
+
+
+def test_redis_rejects_decode_responses_connection():
+    with pytest.raises(ValueError, match="decode_responses"):
+        RedisSaver(fakeredis.FakeRedis(decode_responses=True))
+
+
+def test_redis_hsetnx_group_is_atomic_and_preserves_first_value():
+    saver = RedisSaver(fakeredis.FakeRedis())
+    saver.put(_cfg("t"), _cp("001"), {"step": 0}, {})
+    saver.put_writes(_cfg("t", cid="001"), [("c", "first")], "task")
+    saver.put_writes(_cfg("t", cid="001"), [("c", "second")], "task")
+    assert [v for _, _, v in saver.get_tuple(_cfg("t")).pending_writes] == ["first"]
+
+
+@pytest.mark.asyncio
+async def test_async_delete_thread_limit_and_no_keys():
+    conn = fakeredis.FakeAsyncRedis()
+    saver = AsyncRedisSaver(conn)
+    for i, cid in enumerate(["001", "002"]):
+        await saver.aput(_cfg("t"), _cp(cid), {"step": i}, {})
+    await saver.aput_writes(_cfg("t", cid="002"), [("c", 1)], "task")
+    assert [c async for c in saver.alist(_cfg("t"), limit=0)] == []
+    assert [c.config["configurable"]["checkpoint_id"] async for c in saver.alist(_cfg("t"), before=_cfg("t", cid="002"))] == ["001"]
+    await saver.adelete_thread("t")
+    assert await saver.aget_tuple(_cfg("t")) is None
+    assert await conn.keys("*") == []

@@ -28,7 +28,7 @@ class PatentDetailSearchAPI(ABSKiprisAPI):
                                   api_key_field="ServiceKey",
                                   application_number=application_number)
         patents = get_nested_key_value(response, "response.body.item")
-        logger.info(patents)
+        logger.debug(patents)
         if patents is None:
             logger.info("patents is None")
             return {}        
