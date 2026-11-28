@@ -285,7 +285,8 @@ Streamlit 예제
 
 변경 내역 
 
-- 2026-11-29
+- 2026-11-29 (v0.1.0)
+    - **호환성이 깨지는 변경**: 도구 반환 형식(DataFrame -> JSON 문자열 + artifact), 도구 이름(`patent_applicant_search` -> `korean_patent_applicant_search`), `desc_sort` API 기본값(False -> True), 입력 검증 추가, 고급검색 파라미터 이름, Python 3.10 이상 필요
     - 버그 수정: 키 없이 import 가능, 키워드 검색 KeyError, API 키 로그 노출, URL 인코딩 일원화 등
     - 구조 변경: 최상위 `langgraph/` 패키지를 `langchain_kipris_tools/langgraph_ext/`로 이동
         - `NodeTemplate` -> `langchain_kipris_tools.langgraph_ext.node`

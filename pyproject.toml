@@ -1,6 +1,6 @@
 [project]
 name = "langchain-kipris-tools"
-version = "0.0.2"
+version = "0.1.0"
 description = "kipris api tools for langchain"
 readme = "README.md"
 license = "Apache-2.0"

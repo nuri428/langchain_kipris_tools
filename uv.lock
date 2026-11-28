@@ -1297,7 +1297,7 @@ wheels = [
 
 [[package]]
 name = "langchain-kipris-tools"
-version = "0.0.2"
+version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "langchain-core", version = "1.7.7", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
