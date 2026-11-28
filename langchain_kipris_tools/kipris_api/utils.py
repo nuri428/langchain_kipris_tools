@@ -28,7 +28,7 @@ def get_nested_key_value(dictionary: t.Dict, nested_key: str, sep: str = ".", de
     try:
         current = dictionary
         for keys in nested_key.split(sep):
-            if current and keys in current:
+            if isinstance(current, dict) and keys in current:
                 temp = current[keys]
                 current = temp
             else:
@@ -38,7 +38,7 @@ def get_nested_key_value(dictionary: t.Dict, nested_key: str, sep: str = ".", de
             return default_value
         else:
             return current
-    except ValueError as e:
+    except (ValueError, TypeError) as e:
         logger.error("get_nested_key_value, %s %s value extract error", dictionary, nested_key)
         logger.error(e)
         return default_value
@@ -53,28 +53,31 @@ def get_response(url: str) -> t.Dict:
         t.Any: url에 대한 get 요청 결과 json
     """
 
+    response = None
+    safe_url = url.split("?", 1)[0]  # 쿼리스트링에는 API 키가 포함되므로 로그에는 경로만 남긴다.
     try:
         key_str = datetime.datetime.strftime(datetime.datetime.now(), "%H:%M:%S")
 
-        response_text = ""
         with requests.Session() as sess:
             response = sess.get(url, timeout=300)
+            response.raise_for_status()
             response_text = response.text
         try:
             dict_type = xmltodict.parse(response_text)
         except ExpatError:
-            raise Exception("response is not xml check query url [%s] response [%s]", url, response_text[0:100])
+            logger.error("response is not xml [%s] response [%s]", safe_url, response_text[:100])
+            return {}
         json_data = json.loads(json.dumps(dict_type))
         result_header = get_nested_key_value(json_data, "response.header", default_value="")
         logger.info("__kipris__:[%s]:[%s] :result header : [%s]",
-                            key_str, url[24:], result_header)
+                    key_str, safe_url, result_header)
         return json_data
 
     except requests.exceptions.Timeout as e:
         logger.error("timeout:[%s]", e)
         return {}
     except requests.exceptions.ConnectionError as e:
-        logger.error("connectoin Error:[%s]", e)
+        logger.error("connection Error:[%s]", e)
         return {}
     except requests.exceptions.HTTPError as e:
         logger.error("http Error:[%s]", e)
@@ -84,7 +87,7 @@ def get_response(url: str) -> t.Dict:
         return {}
     except Exception as e:
         logger.error("Exception Error:[%s]", e)
-        logger.error("url error [%s]", url)
-        logger.error("response error [%s]", response)
+        logger.error("url error [%s]", safe_url)
+        logger.error("response status [%s]", getattr(response, "status_code", None))
         logger.error(traceback.format_exc())
         return {}

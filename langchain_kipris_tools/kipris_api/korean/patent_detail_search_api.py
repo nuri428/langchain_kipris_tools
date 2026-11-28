@@ -2,7 +2,6 @@ from langchain_kipris_tools.kipris_api.abs_class import ABSKiprisAPI
 from langchain_kipris_tools.kipris_api.utils import get_nested_key_value
 import typing as t
 import pandas as pd
-import urllib.parse
 from logging import getLogger
 
 
@@ -21,14 +20,9 @@ class PatentDetailSearchAPI(ABSKiprisAPI):
         Returns:
             pd.DataFrame: _description_
         """
-        # url encoding
-        if application_number :
-            application_number = urllib.parse.quote(application_number)
-            
-        parameters = {**kwargs}
-        for key, value in parameters.items():
-            parameters[key] = urllib.parse.quote(value)
-        
+        if not application_number:
+            raise ValueError("application_number is required")
+
         logger.info(f"application_number: {application_number}")        
         
         response = self.common_call(api_url=self.api_url,

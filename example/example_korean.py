@@ -28,7 +28,7 @@ def call_with_tool(query, tools):
     messages.append(ai_msg)
 
     for tool_call in ai_msg.tool_calls:
-        selected_tool = {"applicant_search": tools[0], "patent_keyword_search": tools[1], "patent_search":tools[2]}[tool_call["name"].lower()]
+        selected_tool = {tool.name: tool for tool in tools}[tool_call["name"]]
         tool_msg = selected_tool.invoke(tool_call)
         print(f'call {selected_tool.name}')
         print(tool_call)

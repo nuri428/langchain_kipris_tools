@@ -18,7 +18,7 @@ class ForeignPatentApplicantSearchArgs(BaseModel):
 class ForeignPatentApplicantSearchTool(BaseTool):
     name:str = "foreign_patent_applicant_search"
     description:str = "foreign patent search by applicant, this tool is for foreign(US, EP, WO, JP, PJ, CP, CN, TW, RU, CO, SE, ES, IL) patent search"
-    api:ForeignPatentApplicantSearchAPI = ForeignPatentApplicantSearchAPI()
+    api:ForeignPatentApplicantSearchAPI = Field(default_factory=ForeignPatentApplicantSearchAPI)
     args_schema:t.Type[BaseModel] = ForeignPatentApplicantSearchArgs
     return_direct: bool = False
 
@@ -29,7 +29,7 @@ class ForeignPatentApplicantSearchTool(BaseTool):
              collection_values:str='US',
              **kwargs)->pd.DataFrame:
         if not applicant:    
-            raise ValueError("international_open_number is required")
+            raise ValueError("applicant is required")
         if collection_values not in count_dict :
             raise ValueError(f"collection_values must be in {count_dict.keys()}")
         if sort_field not in sort_field_dict :

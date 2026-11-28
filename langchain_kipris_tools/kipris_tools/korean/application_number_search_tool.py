@@ -17,7 +17,7 @@ class PatentApplicationNumberSearchArgs(BaseModel):
 class PatentApplicationNumberSearchTool(BaseTool):
     name:str = "korean_patent_application_number_search"
     description:str = "patent search by application number, this tool is for korean patent search"
-    api:PatentApplicationNumberSearchAPI = PatentApplicationNumberSearchAPI()
+    api:PatentApplicationNumberSearchAPI = Field(default_factory=PatentApplicationNumberSearchAPI)
     args_schema:t.Type[BaseModel] = PatentApplicationNumberSearchArgs
     return_direct: bool = False
 

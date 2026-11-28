@@ -17,7 +17,7 @@ class PatentRighterSearchArgs(BaseModel):
 class PatentRighterSearchTool(BaseTool):
     name:str = "korean_patent_righter_search"
     description:str = "patent search by righter name. this tool is for korean patent search"
-    api:PatentRighterSearchAPI = PatentRighterSearchAPI()
+    api:PatentRighterSearchAPI = Field(default_factory=PatentRighterSearchAPI)
     args_schema:t.Type[BaseModel] = PatentRighterSearchArgs
     return_direct: bool = False
 

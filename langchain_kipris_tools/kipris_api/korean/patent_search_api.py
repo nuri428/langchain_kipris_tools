@@ -2,7 +2,6 @@ from langchain_kipris_tools.kipris_api.abs_class import ABSKiprisAPI
 from langchain_kipris_tools.kipris_api.utils import get_nested_key_value
 import typing as t
 import pandas as pd
-import urllib.parse
 from logging import getLogger
 
 
@@ -58,16 +57,8 @@ class PatentSearchAPI(ABSKiprisAPI):
         Returns:
             pd.DataFrame: _description_
         """
-        # url encoding
-        if word :
-            word = urllib.parse.quote(word)
-            
-        parameters = {**kwargs}
-        for key, value in parameters.items():
-            parameters[key] = urllib.parse.quote(value)
-        
         logger.info(f"word: {word}")
-        logger.info(f"parameters: {parameters}")    
+        logger.info(f"parameters: {kwargs}")
         
         response = self.common_call(api_url=self.api_url,
                                   api_key_field="ServiceKey",
@@ -79,7 +70,7 @@ class PatentSearchAPI(ABSKiprisAPI):
                                   lastvalue=str(lastvalue),
                                   desc_sort="true" if desc_sort else "false",
                                   sort_spec=str(sort_spec),
-                                  **parameters)
+                                  **kwargs)
         patents = get_nested_key_value(response, "response.body.items.item")
         if patents is None:
             logger.info("patents is None")

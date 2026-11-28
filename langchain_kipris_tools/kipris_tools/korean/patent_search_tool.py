@@ -30,7 +30,7 @@ class PatentSearchArgs(BaseModel):
     patent: bool = Field(True, description="Include patents, default is True")
     utility: bool = Field(True, description="Include utility, default is True")
     lastvalue:  t.Optional[str] = Field("", description="Patent registration status; (전체:공백입력, 공개:A, 취하:C, 소멸:F, 포기:G, 무효:I, 거절:J, 등록:R)")
-    page_no: int = Field(1, description="Start index for documents, default is 0")
+    page_no: int = Field(1, description="Page number, default is 1")
     num_of_rows: int = Field(10, description="Number of documents to return, default is 10")
     desc_sort: bool = Field(True, description="Sort in descending order, default is True")
     sort_spec: str = Field("AD", description="Field to sort by; default is 'AD'(PD-공고일자, AD-출원일자, GD-등록일자, OPD-공개일자, FD-국제출원일자, FOD-국제공개일자, RD-우선권주장일자)")
@@ -39,14 +39,15 @@ class PatentSearchArgs(BaseModel):
 class PatentSearchTool(BaseTool):
     name:str = "korean_patent_search"
     description:str = "patent search many fields, this tool is for korean patent search"
-    api:PatentSearchAPI = PatentSearchAPI()
+    api:PatentSearchAPI = Field(default_factory=PatentSearchAPI)
     args_schema:t.Type[BaseModel] = PatentSearchArgs
     return_direct: bool = False
 
     def _run(self, word:str, patent:bool=True, utility:bool=True, lastvalue:str='', page_no:int=1, num_of_rows:int=10, desc_sort:bool=True, sort_spec:str='AD', **kwargs)->pd.DataFrame:
-        if not word:
-            if len(kwargs) == 0:    
-                raise ValueError("you must provide word or other search fields")
-            
+        # args_schema의 기본값("")이 항상 kwargs로 넘어오므로, 값이 있는 필드만 센다.
+        kwargs = {k: v for k, v in kwargs.items() if v not in (None, "")}
+        if not word and not kwargs:
+            raise ValueError("you must provide word or other search fields")
+
         result = self.api.search(word=word, patent=patent, utility=utility, lastvalue=lastvalue, page_no=page_no, num_of_rows=num_of_rows, desc_sort=desc_sort, sort_spec=sort_spec, **kwargs)
         return result

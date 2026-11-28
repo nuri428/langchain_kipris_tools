@@ -23,9 +23,9 @@ class PatentApplicationNumberSearchAPI(ABSKiprisAPI):
         response = self.common_call(api_url=self.api_url, application_number=application_number,
                                     docs_start=str(docs_start),
                                     docs_count=str(docs_count),
-                                    patent=str(patent),
+                                    patent="true" if patent else "false",
                                     lastvalue=str(lastvalue),
-                                    utility=str(utility),
+                                    utility="true" if utility else "false",
                                     sort_spec=str(sort_spec),
                                     desc_sort= 'true' if desc_sort else 'false'
                                   )

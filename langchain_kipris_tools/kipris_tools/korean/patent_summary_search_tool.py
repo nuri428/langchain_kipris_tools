@@ -10,7 +10,7 @@ class PatentSummarySearchArgs(BaseModel):
 class PatentSummarySearchTool(BaseTool):
     name:str = "korean_patent_summary_search"
     description:str = "patent summary search. you provide application number then it will return patent summary"
-    api:PatentSummarySearchAPI = PatentSummarySearchAPI()
+    api:PatentSummarySearchAPI = Field(default_factory=PatentSummarySearchAPI)
     args_schema:t.Type[BaseModel] = PatentSummarySearchArgs
     return_direct: bool = False
     

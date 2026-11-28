@@ -10,7 +10,7 @@ class PatentDetailSearchArgs(BaseModel):
 class PatentDetailSearchTool(BaseTool):
     name:str = "korean_patent_detail_search"
     description:str = "patent detail search. you provide application number then it will return patent detail"
-    api:PatentDetailSearchAPI = PatentDetailSearchAPI()
+    api:PatentDetailSearchAPI = Field(default_factory=PatentDetailSearchAPI)
     args_schema:t.Type[BaseModel] = PatentDetailSearchArgs
     return_direct: bool = False
 

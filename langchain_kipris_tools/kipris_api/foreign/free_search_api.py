@@ -3,7 +3,6 @@ from langchain_kipris_tools.kipris_api.utils import get_nested_key_value
 import typing as t
 import pandas as pd
 from langchain_kipris_tools.kipris_api.foreign.code import count_dict, sort_field_dict
-import urllib.parse
 from logging import getLogger
 logger = getLogger(__name__)
 
@@ -37,7 +36,6 @@ class ForeignPatentFreeSearchAPI(ABSKiprisAPI):
         if sort_field not in sort_field_dict :
             raise ValueError(f"sort_field must be in {sort_field_dict.keys()}")
         logger.info(f"search word: {free}")
-        free = urllib.parse.quote(free)
         response = self.common_call(api_url=self.api_url,
                                   api_key_field="accessKey",
                                   free=free,

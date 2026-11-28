@@ -3,7 +3,6 @@ from langchain_kipris_tools.kipris_api.utils import get_nested_key_value
 import typing as t
 import pandas as pd
 from logging import getLogger
-import urllib.parse
 logger = getLogger(__name__)
 
 class PatentApplicantSearchAPI(ABSKiprisAPI):
@@ -19,13 +18,12 @@ class PatentApplicantSearchAPI(ABSKiprisAPI):
                                sort_spec:str="AD",
                                desc_sort:bool=False)->pd.DataFrame:
         logger.info(f"applicant: {applicant}")
-        applicant = urllib.parse.quote(applicant)
         response = self.common_call(api_url=self.api_url, applicant=applicant,
                                     docs_start=str(docs_start),
                                     docs_count=str(docs_count),
-                                    patent=str(patent),
+                                    patent="true" if patent else "false",
                                     lastvalue=str(lastvalue),
-                                    utility=str(utility),
+                                    utility="true" if utility else "false",
                                     sort_spec=str(sort_spec),
                                     desc_sort= 'true' if desc_sort else 'false'
                                   )

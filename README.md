@@ -203,6 +203,15 @@ Streamlit 예제
 
 변경 내역 
 
+- 2026-11-29
+    - 버그 수정: 키 없이 import 가능, 키워드 검색 KeyError, API 키 로그 노출, URL 인코딩 일원화 등
+    - 구조 변경: 최상위 `langgraph/` 패키지를 `langchain_kipris_tools/langgraph_ext/`로 이동
+        - `NodeTemplate` -> `langchain_kipris_tools.langgraph_ext.node`
+        - `RedisSaver`, `AsyncRedisSaver` -> `langchain_kipris_tools.langgraph_ext.redis_checkpoint`
+    - `langgraph`, `redis`는 선택 의존성으로 분리: `pip install langchain-kipris-tools[langgraph]`
+    - 라이선스 표기를 Apache-2.0으로 통일
+    - 패키지 관리를 poetry에서 uv로 변경 (PEP 621 `pyproject.toml`, `uv.lock`), `setup.py` 제거, Python 3.10 이상 필요
+
 - 2024-12-28 
     - 해외 특허 검색 추가 
         - api/tool 추가 
@@ -247,3 +256,11 @@ Streamlit 예제
 
 - 2024-11-10
     - 최초 작성
+
+## 개발 환경 (uv)
+
+```bash
+uv sync --extra langgraph          # 개발 의존성 + langgraph 선택 기능 설치
+uv run pytest                      # 테스트 실행
+uv sync --group examples           # example/ 실행용 의존성 추가
+```
