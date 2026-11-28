@@ -1,4 +1,5 @@
 from langchain_kipris_tools.kipris_api.abs_class import ABSKiprisAPI
+from langchain_kipris_tools.kipris_api.korean.codes import normalize_search_params
 from langchain_kipris_tools.kipris_api.utils import get_nested_key_value
 import typing as t
 import pandas as pd
@@ -43,7 +44,7 @@ class PatentFreeSearchAPI(ABSKiprisAPI):
             sort_spec (str, optional): 정렬 기준. Defaults to "AD".
             **kwargs: 추가 키워드 인자
                 invention_title (str, optional): 발명의 제목에서 검색시 키워드.
-                abst_cont (str, optional): 발명의 개요에서 검색시 키워드.
+                astrt_cont (str, optional): 초록(발명의 개요)에서 검색시 키워드.
                 claim_scope (str, optional): 청구범위에서 검색시 키워드.
                 ipc_number (str, optional): IPC번호에서 검색 출원번호.
                 application_number (str, optional): 출원번호에서 검색 출원번호.
@@ -51,22 +52,25 @@ class PatentFreeSearchAPI(ABSKiprisAPI):
                 register_number (str, optional): 등록번호에서 검색 등록번호.
                 priority_application_number (str, optional): 우선출원번호에서 검색 우선출원번호.
                 international_application_number (str, optional): 국제출원번호에서 검색 국제출원번호.
-                international_open_number (str, optional): 국제공개번호에서 검색 국제공개번호.
+                internation_open_number (str, optional): 국제공개번호에서 검색 국제공개번호.
                 application_date (str, optional): 출원일에서 검색 출원일.
                 open_date (str, optional): 공개일에서 검색 공개일.
                 publication_date (str, optional): 공고일에서 검색 공고일.
                 register_date (str, optional): 등록일에서 검색 등록일.
                 priority_application_date (str, optional): 우선출원일에서 검색
                 international_application_date (str, optional): 국제출원일에서 검색
-                international_open_date (str, optional): 국제공개일에서 검색 국제공개일.
+                internation_open_date (str, optional): 국제공개일에서 검색 국제공개일.
                 applicant (str, optional): 출원인에서 검색
-                inventor (str, optional): 발명자에서 검색
+                inventors (str, optional): 발명자에서 검색
                 agent (str, optional): 대리인에서 검색
-                right_holder (str, optional): 권리취득인에서 검색
+                right_holer (str, optional): 권리취득인에서 검색
         Returns:
             pd.DataFrame: _description_
         """
         # api url https://plus.kipris.or.kr/portal/data/service/DBII_000000000000001/view.do?menuNo=200100&kppBCode=&kppMCode=&kppSCode=&subTab=SC001&entYn=N&clasKeyword=#soap_ADI_0000000000002944
+        if not word or not word.strip():
+            raise ValueError("word is required")
+        kwargs = normalize_search_params(kwargs)
         logger.info(f"word: {word}")
         response = self.common_call(api_url=self.api_url,
                                   api_key_field="accessKey",

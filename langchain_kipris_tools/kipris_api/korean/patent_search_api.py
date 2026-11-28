@@ -1,4 +1,5 @@
 from langchain_kipris_tools.kipris_api.abs_class import ABSKiprisAPI
+from langchain_kipris_tools.kipris_api.korean.codes import PARAM_ALIASES, normalize_search_params  # noqa: F401
 from langchain_kipris_tools.kipris_api.utils import get_nested_key_value
 import typing as t
 import pandas as pd
@@ -7,14 +8,6 @@ from logging import getLogger
 
 logger = getLogger(__name__)
 
-# 이전 버전에서 쓰던 이름 -> KIPRIS 서버가 실제로 받는 이름 (실서버 확인: 이전 이름은 INVALID_REQUEST_PARAMETER_ERROR)
-PARAM_ALIASES = {
-    "abst_cont": "astrt_cont",
-    "inventor": "inventors",
-    "right_holder": "right_holer",
-    "international_open_number": "internation_open_number",
-    "international_open_date": "internation_open_date",
-}
 
 class PatentSearchAPI(ABSKiprisAPI):
     def __init__(self, **kwargs):
@@ -66,7 +59,7 @@ class PatentSearchAPI(ABSKiprisAPI):
         Returns:
             pd.DataFrame: _description_
         """
-        kwargs = {PARAM_ALIASES.get(k, k): v for k, v in kwargs.items()}
+        kwargs = normalize_search_params(kwargs)
         logger.info(f"word: {word}")
         logger.info(f"parameters: {kwargs}")
         

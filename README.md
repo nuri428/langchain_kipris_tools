@@ -50,6 +50,94 @@ country_code_dict = {
     "IL": "이스라엘"}
 ```
 
+# 사용 안내
+
+## API 키 설정
+
+프로젝트 루트(실행하는 디렉터리)의 `.env` 파일이나 환경변수에 **대문자** `KIPRIS_API_KEY`를 설정합니다.
+`.env`는 현재 작업 디렉터리부터 상위로 찾습니다.
+
+```
+KIPRIS_API_KEY=발급받은키
+```
+
+- 도구를 만들 때 키를 읽으므로 `import`만으로는 키가 필요하지 않습니다.
+- 키가 서로 다른 도구 모음이 필요하면 `set_api_key()`를 인스턴스마다 호출하세요. `get_tools()`가 그 키를 도구에 직접 전달합니다.
+
+```python
+from langchain_kipris_tools import LangChainKiprisKoreanTools
+
+tools = LangChainKiprisKoreanTools()
+tools.set_api_key("발급받은키")   # 이 인스턴스가 만드는 도구에만 적용
+kipris_tools = tools.get_tools()
+```
+
+## 도구 이름
+
+한국: `korean_patent_keyword_search`, `korean_patent_search`, `korean_patent_applicant_search`, `korean_patent_righter_search`,
+`korean_patent_application_number_search`, `korean_patent_summary_search`, `korean_patent_detail_search`
+
+해외: `foreign_patent_free_search`, `foreign_patent_applicant_search`, `foreign_patent_application_number_search`,
+`foreign_patent_international_application_number_search`, `foreign_patent_international_open_number_search`
+
+## 반환 형식
+
+도구는 LLM이 읽는 **JSON 문자열**(`ToolMessage.content`)을 반환하고, 원본 `DataFrame`/`dict`는 `ToolMessage.artifact`로 제공합니다.
+(`DataFrame`을 그대로 반환하면 pandas 표시 폭 때문에 컬럼과 행이 `...`로 잘려 LLM에 전달됩니다.)
+
+```python
+msg = tool.invoke({"name": tool.name, "args": {"word": "이차전지"}, "id": "1", "type": "tool_call"})
+rows = json.loads(msg.content)   # LLM에 전달되는 내용
+df = msg.artifact                # 원본 DataFrame (상세 검색은 dict)
+```
+
+DataFrame이 필요하면 `tool.api.search(...)`를 직접 호출해도 됩니다.
+
+## 오류 처리
+
+- API 오류(잘못된 키, 잘못된 파라미터, 네트워크/HTTP 오류 등)는 `KiprisAPIError`로 발생합니다. **결과가 0건인 것은 오류가 아닙니다.**
+- 도구는 오류를 예외로 던지지 않고 오류 메시지를 LLM에 전달하므로 에이전트가 중단되지 않습니다.
+- 서비스 오류 코드는 응답의 `resultCode`로 판정합니다. (`00` 정상, `30` 키 오류, `10` 잘못된 파라미터, `11` 필수 파라미터 누락)
+- 오류 메시지와 로그에는 API 키가 포함되지 않습니다. (`urllib3` DEBUG 로그 포함)
+
+## 입력 형식 (KIPRIS 서버 기준)
+
+| 항목 | 형식 |
+| --- | --- |
+| 날짜 | `YYYYMMDD` 또는 범위 `YYYYMMDD~YYYYMMDD` (`2025-01-23`, `2025.01.23`은 자동 변환) |
+| 출원번호, 공개번호 | 13자리 (예: `1020250010491`, 하이픈 허용, 공백 불가) |
+| 등록번호 | 예: `1012345670000` (10-1234567-0000) |
+| IPC | `H01M`, `H01M 4/62` |
+| 등록 상태 `lastvalue` | 공백=전체, A=공개, C=취하, F=소멸, G=포기, I=무효, J=거절, R=등록 |
+| 정렬 `sort_spec` | AD=출원일, PD=공고일, GD=등록일, OPD=공개일, FD=국제출원일, FOD=국제공개일, RD=우선권주장일 |
+| 건수 | 한 번에 최대 500건 (`docs_count`, `num_of_rows`) |
+| 시작 위치 `docs_start` | 페이지 번호가 아니라 1부터 시작하는 레코드 위치 |
+
+- 문자열 값의 앞뒤 공백은 자동으로 제거됩니다. (서버는 공백이 붙은 번호를 거부합니다)
+- **호출 제한: 초당 100회.** 도구 설명에도 안내되어 있으며, 클라이언트에서 강제하지는 않습니다.
+
+## 키워드 검색 / 전체 검색의 필터 필드
+
+`korean_patent_search`(고급검색)와 키워드 검색(자유검색) API는 같은 21개 필드를 필터로 받습니다.
+서버는 이름이 틀리면 고급검색에서는 오류를 내고, 자유검색에서는 **오류 없이 무시**합니다. 이 라이브러리는 알 수 없는 필드를 `ValueError`로 알려 줍니다.
+
+| 구분 | 필드 |
+| --- | --- |
+| 텍스트 | `invention_title`, `astrt_cont`(초록), `claim_scope`(청구범위), `applicant`, `inventors`, `agent`, `right_holer`(권리자) |
+| 분류 | `ipc_number` |
+| 번호 | `application_number`, `open_number`, `register_number`, `priority_application_number`, `international_application_number`, `internation_open_number` |
+| 날짜 | `application_date`, `open_date`, `publication_date`, `register_date`, `priority_application_date`, `international_application_date`, `internation_open_date` |
+
+이전 버전에서 쓰던 이름은 자동 변환됩니다: `abst_cont`→`astrt_cont`, `inventor`→`inventors`, `right_holder`→`right_holer`,
+`international_open_number`→`internation_open_number`, `international_open_date`→`internation_open_date`.
+
+## 테스트
+
+```bash
+uv run pytest            # 단위 테스트 (네트워크 불필요, 실서버 테스트 제외)
+uv run pytest -m live    # 실제 KIPRIS 서버 호출 (.env 또는 환경변수에 KIPRIS_API_KEY 필요, 없으면 skip)
+```
+
 # Example 한국 특허 
 
 ```python
@@ -80,13 +168,7 @@ def call_with_tool(query, tools):
     messages.append(ai_msg)
 
     for tool_call in ai_msg.tool_calls:
-        selected_tool = {
-            "applicant_search": tools[0], 
-            "patent_keyword_search": tools[1], 
-            "patent_search":tools[2],
-            "application_number_search":tools[3],
-            "righter_search":tools[4]
-            }[tool_call["name"].lower()]
+        selected_tool = {tool.name: tool for tool in tools}[tool_call["name"]]
         tool_msg = selected_tool.invoke(tool_call)
         print(f'call {selected_tool.name}')
         print(tool_call)
@@ -220,6 +302,11 @@ Streamlit 예제
         - 실서버 확인 반영: 서비스 오류 판정을 `header.resultCode`(정상 `00`, 키 오류 `30`, 파라미터 오류 `10`/`11`) 기준으로 변경 (기존에는 잘못된 키나 파라미터가 빈 결과로 묻혔음)
         - 고급검색(`korean_patent_search`) 파라미터 이름을 서버 기준으로 수정: `abst_cont`->`astrt_cont`, `inventor`->`inventors`, `right_holder`->`right_holer`, `international_open_number`->`internation_open_number`, `international_open_date`->`internation_open_date` (기존 이름은 API에서 별칭으로 계속 허용)
         - urllib3 DEBUG 로그에 API 키가 남지 않도록 마스킹
+        - 자유검색 점검(실서버 확인): 고급검색과 같은 21개 검색 필드를 인식하며, 알 수 없는 필드는 서버가 오류 없이 무시하므로 `ValueError`로 미리 알림. 이전 이름(`abst_cont` 등)은 자동 변환
+        - 입력 형식 정규화: 날짜는 `YYYYMMDD` 또는 `YYYYMMDD~YYYYMMDD` (`2025-01-23`, `2025.01.23`은 자동 변환), 문자열 앞뒤 공백 제거
+        - 건수 상한 정정: `docs_count`/`num_of_rows`는 한 번에 최대 500건 (기존 설명의 "1-30"은 틀렸음)
+        - 도구 설명에 입력 형식 안내와 "초당 100회 호출 제한" 추가 (호출 제한은 안내만 하며 클라이언트에서 강제하지는 않음)
+        - README에 사용 안내 섹션 추가(API 키, 도구 이름, 반환 형식, 오류 처리, 입력 형식, 검색 필터 필드, 테스트)하고, 한국 예제의 도구 이름 매핑 오류(`KeyError`) 수정
         - 실서버 테스트 추가: `.env`에 `KIPRIS_API_KEY`를 넣고 `uv run pytest -m live` (기본 실행에서는 제외)
         - Redis saver: `KEYS` 대신 (thread, ns)별 sorted set 인덱스 사용, `delete_thread`/`adelete_thread`, `ttl` 옵션, `limit=0`/`checkpoint_id` 처리, `decode_responses=True` 거부
         - 입력 검증 추가(`docs_start>=1`, `docs_count` 1~30, `sort_spec`/`lastvalue` 코드값), API 키 URL 인코딩, 타임아웃 기본 30초

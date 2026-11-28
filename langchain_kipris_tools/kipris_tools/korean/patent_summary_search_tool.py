@@ -2,6 +2,7 @@ from langchain_kipris_tools.kipris_api.korean import PatentSummarySearchAPI
 from langchain_core.tools import BaseTool
 from pydantic import BaseModel, Field
 import typing as t
+from langchain_kipris_tools.kipris_tools.notes import APPLICATION_NUMBER_NOTE, RATE_LIMIT_NOTE
 from langchain_kipris_tools.kipris_tools.output import to_tool_output
 
 class PatentSummarySearchArgs(BaseModel):
@@ -9,7 +10,7 @@ class PatentSummarySearchArgs(BaseModel):
 
 class PatentSummarySearchTool(BaseTool):
     name:str = "korean_patent_summary_search"
-    description:str = "patent summary search. you provide application number then it will return patent summary"
+    description:str = "patent summary search. you provide application number then it will return patent summary" + APPLICATION_NUMBER_NOTE + RATE_LIMIT_NOTE
     api:PatentSummarySearchAPI = Field(default_factory=PatentSummarySearchAPI)
     args_schema:t.Type[BaseModel] = PatentSummarySearchArgs
     return_direct: bool = False

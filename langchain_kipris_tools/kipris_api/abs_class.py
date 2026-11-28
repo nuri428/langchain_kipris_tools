@@ -49,9 +49,10 @@ class ABSKiprisAPI:
         Returns:
             t.Dict: 응답 데이터
         """
+        stripped = {k: (v.strip() if isinstance(v, str) else v) for k, v in params.items()}  # 공백이 붙은 값은 서버가 거부한다
         pairs = [
             f"{camelcase(k)}={urllib.parse.quote(str(v), safe='')}"
-            for k, v in params.items()
+            for k, v in stripped.items()
             if v is not None and v != ""
         ]
         pairs.append(f"{api_key_field}={encode_api_key(self.api_key)}")

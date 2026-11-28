@@ -250,9 +250,10 @@ def test_applicant_docs_count_range():
 
     from langchain_kipris_tools.kipris_tools.korean.applicant_search_tool import PatentApplicantSearchArgs
 
-    assert PatentApplicantSearchArgs(applicant="삼성", docs_count=30).docs_count == 30
+    # 실서버 확인: 한 번에 최대 500건 (1000을 요청해도 500건만 반환)
+    assert PatentApplicantSearchArgs(applicant="삼성", docs_count=500).docs_count == 500
     with pytest.raises(ValidationError):
-        PatentApplicantSearchArgs(applicant="삼성", docs_count=31)
+        PatentApplicantSearchArgs(applicant="삼성", docs_count=501)
 
 
 # ---- API 키 인코딩 / camelcase / 키별 도구 / 버전 ----

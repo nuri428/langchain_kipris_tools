@@ -163,3 +163,64 @@ def test_tool_reports_service_error_as_message_not_exception():
     tool = KoreanPatentKeywordSearchTool(api=PatentFreeSearchAPI(api_key="bad-key"))
     msg = _call(tool, {"word": "이차전지"})
     assert "[30]" in msg.content and "bad-key" not in msg.content
+
+
+# ---- 자유검색(freeSearchInfo): 필터/건수/형식 (실서버 확인 사항 회귀 방지) ----
+def _total(**filters) -> int:
+    api = PatentFreeSearchAPI()
+    params = {"word": "이차전지", "docs_count": 1, **filters}
+    return int(api.common_call(api.api_url, **params)["response"]["body"]["items"]["TotalSearchCount"])
+
+
+def test_free_search_filters_narrow_results():
+    base = _total()
+    assert _total(applicant="삼성전자") < base
+    assert _total(application_date="20250123") < base
+    assert _total(application_date="20250101~20250131") < base
+    assert _total(ipc_number="A01B") < base
+
+
+@pytest.mark.parametrize("field", _SEARCH_FIELDS)
+def test_free_search_field_names_are_recognized(field):
+    """모든 검색 필드가 자유검색에서 실제로 필터로 적용된다 (이전 이름처럼 조용히 무시되지 않는다)."""
+    assert _total(**{field: _sample_for(field)}) != _total(), f"'{field}' was ignored by freeSearchInfo"
+
+
+def test_free_search_old_names_are_translated_not_ignored():
+    # 서버는 이전 이름(abst_cont 등)을 오류 없이 무시한다. 별칭 변환 덕분에 필터가 적용되어야 한다.
+    assert PatentFreeSearchAPI().search("이차전지", inventor="홍길동", docs_count=1).empty
+    base = PatentFreeSearchAPI().search("이차전지", docs_count=1)
+    assert not base.empty
+
+
+def test_iso_dates_are_accepted_through_normalization():
+    # 서버는 '2025-01-23' 형식을 INVALID_REQUEST_PARAMETER_ERROR 로 거부한다.
+    df = PatentSearchAPI().search("", application_date="2025-01-23", num_of_rows=3)
+    assert not df.empty and set(df["applicationDate"]) == {"20250123"}
+
+
+def test_docs_count_up_to_500_per_call():
+    assert len(PatentFreeSearchAPI().search("이차전지", docs_count=200)) == 200
+    assert len(PatentApplicantSearchAPI().search("삼성전자", docs_count=100)) == 100
+
+
+def test_keyword_word_is_required():
+    with pytest.raises(ValueError, match="word is required"):
+        PatentFreeSearchAPI().search("")
+
+
+@pytest.mark.parametrize("sort_spec", ["AD", "PD", "GD", "OPD", "FD", "FOD", "RD"])
+def test_all_documented_sort_codes_are_accepted(sort_spec):
+    assert PatentFreeSearchAPI().search("이차전지", docs_count=1, sort_spec=sort_spec) is not None
+
+
+@pytest.mark.parametrize("lastvalue", ["", "A", "C", "F", "G", "I", "J", "R"])
+def test_all_documented_status_codes_are_accepted(lastvalue):
+    assert PatentFreeSearchAPI().search("이차전지", docs_count=1, lastvalue=lastvalue) is not None
+
+
+def test_documented_number_formats_are_accepted():
+    api = PatentSearchAPI()
+    for field, value in [("application_number", "10-2025-0010491"), ("open_number", "1020250017736"),
+                         ("register_number", "1012345670000"), ("ipc_number", "H01M 4/62")]:  # fmt: skip
+        api.search("", num_of_rows=1, **{field: value})  # KiprisAPIError 가 나지 않아야 한다

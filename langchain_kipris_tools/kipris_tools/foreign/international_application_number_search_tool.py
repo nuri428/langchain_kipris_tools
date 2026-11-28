@@ -2,6 +2,7 @@ from langchain_kipris_tools.kipris_api.foreign import ForeignPatentInternational
 from langchain_core.tools import BaseTool
 from pydantic import BaseModel, Field
 import typing as t
+from langchain_kipris_tools.kipris_tools.notes import FOREIGN_FORMAT_NOTE, RATE_LIMIT_NOTE
 from langchain_kipris_tools.kipris_tools.output import to_tool_output
 from langchain_kipris_tools.kipris_api.foreign.code import count_dict, sort_field_dict
 
@@ -14,7 +15,7 @@ class ForeignPatentInternationalApplicationNumberSearchArgs(BaseModel):
     
 class ForeignPatentInternationalApplicationNumberSearchTool(BaseTool):
     name:str = "foreign_patent_international_application_number_search"
-    description:str = "foreign patent search by international_application_number, this tool is for foreign(US, EP, WO, JP, PJ, CP, CN, TW, RU, CO, SE, ES, IL) patent search"
+    description:str = "foreign patent search by international_application_number, this tool is for foreign(US, EP, WO, JP, PJ, CP, CN, TW, RU, CO, SE, ES, IL) patent search" + FOREIGN_FORMAT_NOTE + RATE_LIMIT_NOTE
     api:ForeignPatentInternationalApplicationNumberSearchAPI = Field(default_factory=ForeignPatentInternationalApplicationNumberSearchAPI)
     args_schema:t.Type[BaseModel] = ForeignPatentInternationalApplicationNumberSearchArgs
     return_direct: bool = False

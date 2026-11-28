@@ -2,12 +2,13 @@ from langchain_kipris_tools.kipris_api.korean import PatentApplicantSearchAPI
 from langchain_core.tools import BaseTool
 from pydantic import BaseModel, Field
 import typing as t
+from langchain_kipris_tools.kipris_tools.notes import KOREAN_FORMAT_NOTE, RATE_LIMIT_NOTE
 from langchain_kipris_tools.kipris_api.korean.codes import LastValue, SortSpec
 from langchain_kipris_tools.kipris_tools.output import to_tool_output
 class PatentApplicantSearchArgs(BaseModel):
     applicant: str = Field(..., description="Applicant name is required")
     docs_start: int = Field(1, ge=1, description="Start index for documents, default is 1")
-    docs_count: int = Field(10, ge=1, le=30, description="Number of documents to return, default is 10, range is 1-30")
+    docs_count: int = Field(10, ge=1, le=500, description="Number of documents to return, default is 10, range is 1-500")
     patent: bool = Field(True, description="Include patents, default is True")
     utility: bool = Field(True, description="Include utility models, default is True")
     lastvalue: LastValue = Field("", description="Patent registration status; leave empty for all, (A, C, F, G, I, J, R, or empty)")
@@ -17,7 +18,7 @@ class PatentApplicantSearchArgs(BaseModel):
 
 class PatentApplicantSearchTool(BaseTool):
     name:str = "korean_patent_applicant_search"
-    description:str = "patent search by applicant name, this tool is for korean patent search"
+    description:str = "patent search by applicant name, this tool is for korean patent search" + KOREAN_FORMAT_NOTE + RATE_LIMIT_NOTE
     api:PatentApplicantSearchAPI = Field(default_factory=PatentApplicantSearchAPI)
     args_schema:t.Type[BaseModel] = PatentApplicantSearchArgs
     return_direct: bool = False
