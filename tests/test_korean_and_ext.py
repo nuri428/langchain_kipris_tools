@@ -110,9 +110,10 @@ def test_foreign_tools_run_and_validate(monkeypatch, name, field):
     respond(monkeypatch, {"response": {"body": {"items": {"searchResult": {"t": 1}}}}})
     tool = getattr(pkg, name)()
     assert json.loads(tool.run({field: "abc"})) == [{"t": 1}]
-    with pytest.raises(ValueError):
-        tool.run({field: ""})
-    with pytest.raises(ValueError):
-        tool.run({field: "abc", "collection_values": "XX"})
-    with pytest.raises(ValueError):
-        tool.run({field: "abc", "sort_field": "ZZ"})
+    assert "is required" in tool.run({field: ""})
+    # 스키마(Literal) 단계에서 거부되고, 어떤 필드가 왜 틀렸는지 LLM에 전달된다
+    assert "collection_values" in tool.run({field: "abc", "collection_values": "XX"})
+    assert "sort_field" in tool.run({field: "abc", "sort_field": "ZZ"})
+    assert "current_page" in tool.run({field: "abc", "current_page": 0})
+    with pytest.raises(ValueError):  # 하위 호환: _run 직접 호출은 ValueError
+        tool._run(**{field: ""})

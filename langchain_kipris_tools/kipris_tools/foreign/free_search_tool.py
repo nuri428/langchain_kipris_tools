@@ -2,16 +2,18 @@ from langchain_kipris_tools.kipris_api.foreign import ForeignPatentFreeSearchAPI
 from langchain_core.tools import BaseTool
 from pydantic import BaseModel, Field
 import typing as t
+from langchain_kipris_tools.kipris_tools.validators import validation_error_message
+from langchain_kipris_tools.kipris_api.utils import KiprisInputError
 from langchain_kipris_tools.kipris_tools.notes import FOREIGN_FORMAT_NOTE, RATE_LIMIT_NOTE
 from langchain_kipris_tools.kipris_tools.output import to_tool_output
-from langchain_kipris_tools.kipris_api.foreign.code import count_dict, sort_field_dict
+from langchain_kipris_tools.kipris_api.foreign.code import CollectionValues, SortField, count_dict, sort_field_dict
 
 class ForeignPatentFreeSearchArgs(BaseModel):
     free: str = Field("", description="Search query, default is an empty string. this value should be english or collection_values's value if this is empty, then i should ask user to input query.")
-    current_page: t.Optional[int] = Field(1, description="Current page number")
-    sort_field: t.Optional[str] = Field("AD", description="Sort field")
+    current_page: t.Optional[int] = Field(1, ge=1, description="Current page number, starts at 1")
+    sort_field: t.Optional[SortField] = Field("AD", description="Sort field: AD, PD, GD, OPD, FD, FOD, RD")
     sort_state: t.Optional[bool] = Field(True, description="Sort state")
-    collection_values: t.Optional[str] = Field("US", description="Collection values, default is US. other wise US, EP, WO, JP, PJ, CP, CN, TW, RU, CO, SE, ES, IL")
+    collection_values: t.Optional[CollectionValues] = Field("US", description="Collection values, default is US. other wise US, EP, WO, JP, PJ, CP, CN, TW, RU, CO, SE, ES, IL")
     
 class ForeignPatentFreeSearchTool(BaseTool):
     name:str = "foreign_patent_free_search"
@@ -21,6 +23,7 @@ class ForeignPatentFreeSearchTool(BaseTool):
     return_direct: bool = False
     response_format: t.Literal["content", "content_and_artifact"] = "content_and_artifact"
     handle_tool_error: bool = True
+    handle_validation_error: t.Union[bool, str, t.Callable[..., str]] = validation_error_message
 
     def _run(self, free:str="", 
              current_page:int=1,
@@ -33,11 +36,11 @@ class ForeignPatentFreeSearchTool(BaseTool):
         sort_state = True if sort_state is None else sort_state
         collection_values = "US" if collection_values is None else collection_values
         if not free:
-            raise ValueError("free is required")
+            raise KiprisInputError("free is required")
         if collection_values not in count_dict :
-            raise ValueError(f"collection_values must be in {count_dict.keys()}")
+            raise KiprisInputError(f"collection_values must be in {count_dict.keys()}")
         if sort_field not in sort_field_dict :
-            raise ValueError(f"sort_field must be in {sort_field_dict.keys()}")
+            raise KiprisInputError(f"sort_field must be in {sort_field_dict.keys()}")
         result = self.api.search(free=free, 
                                  current_page=current_page, 
                                  sort_field=sort_field, 

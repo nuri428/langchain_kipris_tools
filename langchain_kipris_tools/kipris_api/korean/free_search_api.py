@@ -1,6 +1,6 @@
 from langchain_kipris_tools.kipris_api.abs_class import ABSKiprisAPI
 from langchain_kipris_tools.kipris_api.korean.codes import normalize_search_params
-from langchain_kipris_tools.kipris_api.utils import get_nested_key_value
+from langchain_kipris_tools.kipris_api.utils import get_nested_key_value, KiprisInputError
 import typing as t
 import pandas as pd
 
@@ -69,7 +69,7 @@ class PatentFreeSearchAPI(ABSKiprisAPI):
         """
         # api url https://plus.kipris.or.kr/portal/data/service/DBII_000000000000001/view.do?menuNo=200100&kppBCode=&kppMCode=&kppSCode=&subTab=SC001&entYn=N&clasKeyword=#soap_ADI_0000000000002944
         if not word or not word.strip():
-            raise ValueError("word is required")
+            raise KiprisInputError("word is required")
         kwargs = normalize_search_params(kwargs)
         logger.info(f"word: {word}")
         response = self.common_call(api_url=self.api_url,

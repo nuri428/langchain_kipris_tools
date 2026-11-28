@@ -133,13 +133,17 @@ class RedisSaver(BaseCheckpointSaver):
         thread_id = configurable["thread_id"]
         checkpoint_id = get_checkpoint_id(config)
         checkpoint_ns = configurable.get("checkpoint_ns", "")
+        index_key = _make_redis_index_key(thread_id, checkpoint_ns)
 
-        if not checkpoint_id:
-            latest = self.conn.zrevrange(_make_redis_index_key(thread_id, checkpoint_ns), 0, 0)
+        if checkpoint_id:
+            return self._load_tuple(thread_id, checkpoint_ns, checkpoint_id)
+        while True:  # TTL로 만료된 최신 id는 인덱스에서 지우고 그 다음 최신으로 넘어간다
+            latest = self.conn.zrevrange(index_key, 0, 0)
             if not latest:
                 return None
-            checkpoint_id = _as_str(latest[0])
-        return self._load_tuple(thread_id, checkpoint_ns, checkpoint_id)
+            item = self._load_tuple(thread_id, checkpoint_ns, _as_str(latest[0]))
+            if item is not None:
+                return item
 
     def _load_tuple(
         self, thread_id: str, checkpoint_ns: str, checkpoint_id: str
@@ -147,7 +151,9 @@ class RedisSaver(BaseCheckpointSaver):
         key = _make_redis_checkpoint_key(thread_id, checkpoint_ns, checkpoint_id)
         data = self.conn.hgetall(key)
         if not data or b"checkpoint" not in data or b"metadata" not in data:
-            return None  # 없거나 TTL로 만료된 체크포인트
+            # 없거나 TTL로 만료된 체크포인트: 인덱스에 id만 남아 계속 쌓이지 않도록 지연 정리한다.
+            self.conn.zrem(_make_redis_index_key(thread_id, checkpoint_ns), checkpoint_id)
+            return None
         pending_writes = self._load_pending_writes(thread_id, checkpoint_ns, checkpoint_id)
         return _parse_redis_checkpoint_data(self.serde, key, data, pending_writes=pending_writes)
 
@@ -157,8 +163,8 @@ class RedisSaver(BaseCheckpointSaver):
         """(thread_id, checkpoint_ns, checkpoint_id) 후보를 checkpoint_id 내림차순(최신순)으로 반환한다."""
         configurable = config["configurable"] if config else {}
         thread_id = configurable.get("thread_id")
-        # config가 없으면 thread/ns 모두 와일드카드(None)로 전체를 대상으로 한다.
-        checkpoint_ns = configurable.get("checkpoint_ns", "") if config else None
+        # checkpoint_ns 키가 없으면 모든 ns를 대상으로 한다 (InMemorySaver와 동일). 있으면 정확히 그 ns만.
+        checkpoint_ns = configurable.get("checkpoint_ns")
 
         if thread_id is not None and checkpoint_ns is not None:
             index_keys = [_make_redis_index_key(thread_id, checkpoint_ns)]
@@ -201,17 +207,26 @@ class RedisSaver(BaseCheckpointSaver):
                 return
 
     def delete_thread(self, thread_id: str) -> None:
-        """thread의 모든 체크포인트, writes, 인덱스를 삭제한다."""
+        """thread의 모든 체크포인트, writes, 인덱스를 삭제한다.
+
+        인덱스 키 전체를 지우지 않고 **읽은 멤버만** 제거한다. 읽기와 삭제 사이에 같은 스레드로 들어온 새 체크포인트는
+        인덱스에 그대로 남으므로 고아 키가 생기지 않는다. (삭제 중인 체크포인트에 대한 동시 put_writes는 보장하지 않는다)
+        """
         for index_key in [_as_str(k) for k in self.conn.scan_iter(match=_make_redis_index_key(thread_id, None))]:
             thread, ns = _parse_redis_index_key(index_key)
+            checkpoint_ids = [_as_str(c) for c in self.conn.zrange(index_key, 0, -1)]
+            if not checkpoint_ids:
+                continue
             pipe = self.conn.pipeline()
-            for cid in self.conn.zrange(index_key, 0, -1):
-                cid = _as_str(cid)
+            for cid in checkpoint_ids:
                 windex_key = _make_redis_writes_index_key(thread, ns, cid)
-                for write_key in self.conn.smembers(windex_key):
-                    pipe.delete(_as_str(write_key))
-                pipe.delete(windex_key, _make_redis_checkpoint_key(thread, ns, cid))
-            pipe.delete(index_key)
+                write_keys = [_as_str(k) for k in self.conn.smembers(windex_key)]
+                for write_key in write_keys:
+                    pipe.delete(write_key)
+                if write_keys:
+                    pipe.srem(windex_key, *write_keys)
+                pipe.delete(_make_redis_checkpoint_key(thread, ns, cid))
+            pipe.zrem(index_key, *checkpoint_ids)  # 읽은 id만 제거 (빈 zset/set은 Redis가 자동 삭제)
             pipe.execute()
 
     def _load_pending_writes(
@@ -223,5 +238,14 @@ class RedisSaver(BaseCheckpointSaver):
             ((_parse_redis_checkpoint_writes_key(k), k) for k in write_keys),
             key=lambda x: (x[0]["task_id"], x[0]["idx"]),
         )
-        loaded = {(p["task_id"], p["idx"]): self.conn.hgetall(k) for p, k in parsed}
-        return _load_writes(self.serde, {k: v for k, v in loaded.items() if v})  # 만료된 write 제외
+        loaded = {}
+        expired = []
+        for p, k in parsed:
+            data = self.conn.hgetall(k)
+            if data:
+                loaded[(p["task_id"], p["idx"])] = data
+            else:
+                expired.append(k)
+        if expired:  # TTL로 만료된 write 키를 목록에서 정리한다
+            self.conn.srem(windex_key, *expired)
+        return _load_writes(self.serde, loaded)

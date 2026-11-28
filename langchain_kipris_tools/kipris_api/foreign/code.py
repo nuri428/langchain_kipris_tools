@@ -1,3 +1,5 @@
+import typing as t
+
 count_dict = {
     "US": "미국",
     "EP": "유럽",
@@ -22,3 +24,6 @@ sort_field_dict = {
     "FOD": "국제공개일자",
     "RD": "우선권주장일자"
 }
+# 도구 스키마용 Literal (위 dict의 키와 같아야 한다 - tests/test_formats_and_notes.py 에서 검증)
+CollectionValues = t.Literal["US", "EP", "WO", "JP", "PJ", "CP", "CN", "TW", "RU", "CO", "SE", "ES", "IL"]
+SortField = t.Literal["AD", "PD", "GD", "OPD", "FD", "FOD", "RD"]

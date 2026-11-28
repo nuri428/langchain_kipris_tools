@@ -80,8 +80,10 @@ def test_free_search_params_in_url(monkeypatch, captured):
 def test_patent_search_tool_requires_some_field(monkeypatch):
     monkeypatch.setenv("KIPRIS_API_KEY", "k")
     tool = KoreanPatentSearchTool()
-    with pytest.raises(ValueError):
-        tool.run({"word": "", "applicant": ""})
+    # 입력 오류는 예외가 아니라 LLM에 전달되는 오류 메시지가 된다 (handle_tool_error)
+    assert "you must provide word or other search fields" in tool.run({"word": "", "applicant": ""})
+    with pytest.raises(ValueError):  # _run을 직접 부르면 ValueError(하위 호환)이자 ToolException
+        tool._run(word="")
 
 
 def test_patent_search_tool_accepts_none_fields(monkeypatch, captured):

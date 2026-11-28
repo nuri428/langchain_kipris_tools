@@ -82,21 +82,24 @@ kipris_tools = tools.get_tools()
 
 ## 반환 형식
 
-도구는 LLM이 읽는 **JSON 문자열**(`ToolMessage.content`)을 반환하고, 원본 `DataFrame`/`dict`는 `ToolMessage.artifact`로 제공합니다.
-(`DataFrame`을 그대로 반환하면 pandas 표시 폭 때문에 컬럼과 행이 `...`로 잘려 LLM에 전달됩니다.)
+도구는 LLM이 읽는 **JSON 문자열**(`ToolMessage.content`)을 반환하고, 같은 내용을 파이썬 값(`list[dict]`, 상세 검색은 `dict`)으로 `ToolMessage.artifact`에 담습니다.
+
+- `DataFrame`을 그대로 반환하면 pandas 표시 폭 때문에 컬럼과 행이 `...`로 잘려 LLM에 전달됩니다.
+- artifact도 `DataFrame`이 아니라 순수 JSON 값입니다. `DataFrame`을 담으면 `ToolMessage`가 그래프 상태에 들어갈 때 checkpointer(`InMemorySaver`, `RedisSaver` 등)가 직렬화하지 못해 그래프가 중단됩니다.
 
 ```python
 msg = tool.invoke({"name": tool.name, "args": {"word": "이차전지"}, "id": "1", "type": "tool_call"})
 rows = json.loads(msg.content)   # LLM에 전달되는 내용
-df = msg.artifact                # 원본 DataFrame (상세 검색은 dict)
+records = msg.artifact           # 같은 내용의 list[dict]
+df = pd.DataFrame(records)       # DataFrame이 필요하면 변환
 ```
 
-DataFrame이 필요하면 `tool.api.search(...)`를 직접 호출해도 됩니다.
+`DataFrame`을 직접 받으려면 `tool.api.search(...)`를 호출하세요.
 
 ## 오류 처리
 
-- API 오류(잘못된 키, 잘못된 파라미터, 네트워크/HTTP 오류 등)는 `KiprisAPIError`로 발생합니다. **결과가 0건인 것은 오류가 아닙니다.**
-- 도구는 오류를 예외로 던지지 않고 오류 메시지를 LLM에 전달하므로 에이전트가 중단되지 않습니다.
+- API 오류(잘못된 키, 잘못된 파라미터, 네트워크/HTTP 오류 등)는 `KiprisAPIError`, 잘못된 입력(필수 값 누락, 알 수 없는 필드 등)은 `KiprisInputError`(`ToolException`이면서 `ValueError`)로 발생합니다. **결과가 0건인 것은 오류가 아닙니다.**
+- 도구는 두 오류와 스키마 검증 오류(범위, 코드값, 출원번호 형식, 알 수 없는 필드)를 예외로 던지지 않고 **무엇을 고쳐야 하는지 알려 주는 메시지**를 LLM에 전달하므로 에이전트가 중단되지 않습니다. (`ToolMessage.status == "error"`)
 - 서비스 오류 코드는 응답의 `resultCode`로 판정합니다. (`00` 정상, `30` 키 오류, `10` 잘못된 파라미터, `11` 필수 파라미터 누락)
 - 오류 메시지와 로그에는 API 키가 포함되지 않습니다. (`urllib3` DEBUG 로그 포함)
 
@@ -105,7 +108,7 @@ DataFrame이 필요하면 `tool.api.search(...)`를 직접 호출해도 됩니�
 | 항목 | 형식 |
 | --- | --- |
 | 날짜 | `YYYYMMDD` 또는 범위 `YYYYMMDD~YYYYMMDD` (`2025-01-23`, `2025.01.23`은 자동 변환) |
-| 출원번호, 공개번호 | 13자리 (예: `1020250010491`, 하이픈 허용, 공백 불가) |
+| 출원번호, 공개번호 | 13자리 (예: `1020250010491`). 출원번호 도구는 `10-2025-0010491`처럼 하이픈/공백이 있어도 자동 정리 |
 | 등록번호 | 예: `1012345670000` (10-1234567-0000) |
 | IPC | `H01M`, `H01M 4/62` |
 | 등록 상태 `lastvalue` | 공백=전체, A=공개, C=취하, F=소멸, G=포기, I=무효, J=거절, R=등록 |
@@ -119,7 +122,7 @@ DataFrame이 필요하면 `tool.api.search(...)`를 직접 호출해도 됩니�
 ## 키워드 검색 / 전체 검색의 필터 필드
 
 `korean_patent_search`(고급검색)와 키워드 검색(자유검색) API는 같은 21개 필드를 필터로 받습니다.
-서버는 이름이 틀리면 고급검색에서는 오류를 내고, 자유검색에서는 **오류 없이 무시**합니다. 이 라이브러리는 알 수 없는 필드를 `ValueError`로 알려 줍니다.
+서버는 이름이 틀리면 고급검색에서는 오류를 내고, 자유검색에서는 **오류 없이 무시**합니다. 이 라이브러리는 알 수 없는 필드를 오류로 알려 줍니다. (`korean_patent_search` 도구는 예전 이름을 자동 변환하고, 알 수 없는 필드는 거부합니다)
 
 | 구분 | 필드 |
 | --- | --- |
@@ -307,6 +310,8 @@ Streamlit 예제
         - 입력 형식 정규화: 날짜는 `YYYYMMDD` 또는 `YYYYMMDD~YYYYMMDD` (`2025-01-23`, `2025.01.23`은 자동 변환), 문자열 앞뒤 공백 제거
         - 건수 상한 정정: `docs_count`/`num_of_rows`는 한 번에 최대 500건 (기존 설명의 "1-30"은 틀렸음)
         - 도구 설명에 입력 형식 안내와 "초당 100회 호출 제한" 추가 (호출 제한은 안내만 하며 클라이언트에서 강제하지는 않음)
+        - 재리뷰 반영 1: `ToolMessage.artifact`를 `DataFrame`에서 JSON 값으로 변경 (checkpointer와 함께 쓰면 `Type is not msgpack serializable: ToolMessage`로 그래프가 중단되던 문제). 입력 오류(`KiprisInputError`)와 스키마 검증 오류를 메시지로 전달, 고급검색 도구의 알 수 없는 필드 거부와 예전 이름 변환, 출원번호 하이픈/공백 정규화
+        - 재리뷰 반영 2: Redis saver(`thread_id`가 int여도 동작, `checkpoint_ns`가 없는 config는 모든 ns 조회, `before`에 `checkpoint_id`가 없으면 무시, TTL로 만료된 id를 읽을 때 인덱스에서 정리, `delete_thread`는 읽은 멤버만 제거해 동시 put이 고아 키가 되지 않음), `response.header` 없는 게이트웨이 오류 응답(`OpenAPI_ServiceResponse`)을 오류로 처리, 예외 `__context__`에 원본 요청 예외(API 키가 든 URL)가 남지 않도록 변경, 해외 도구에 `current_page >= 1`과 `sort_field`/`collection_values` 코드값 검증 추가
         - README에 사용 안내 섹션 추가(API 키, 도구 이름, 반환 형식, 오류 처리, 입력 형식, 검색 필터 필드, 테스트)하고, 한국 예제의 도구 이름 매핑 오류(`KeyError`) 수정
         - 실서버 테스트 추가: `.env`에 `KIPRIS_API_KEY`를 넣고 `uv run pytest -m live` (기본 실행에서는 제외)
         - Redis saver: `KEYS` 대신 (thread, ns)별 sorted set 인덱스 사용, `delete_thread`/`adelete_thread`, `ttl` 옵션, `limit=0`/`checkpoint_id` 처리, `decode_responses=True` 거부

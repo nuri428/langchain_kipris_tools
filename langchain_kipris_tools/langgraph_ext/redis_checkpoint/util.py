@@ -9,6 +9,7 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import (
     WRITES_IDX_MAP,
     CheckpointTuple,
+    get_checkpoint_id,
     PendingWrite,
 )
 from langgraph.checkpoint.serde.base import SerializerProtocol
@@ -28,7 +29,7 @@ def _enc(part: Optional[str]) -> str:
     구분자('$')와 glob 메타문자('* ? [ ] \\')가 사용자 입력(thread_id 등)에 섞여도 키 구조가
     깨지거나 다른 스레드의 키와 매칭되지 않도록 모든 구성 요소를 퍼센트 인코딩한다.
     """
-    return "*" if part is None else quote(part, safe="")
+    return "*" if part is None else quote(str(part), safe="")  # thread_id 등이 int 여도 동작 (공식 saver와 동일)
 
 
 def _make_redis_checkpoint_key(
@@ -104,9 +105,10 @@ def _make_redis_writes_index_key(thread_id: str, checkpoint_ns: str, checkpoint_
 
 
 def _id_range(before: Optional[RunnableConfig]) -> Tuple[str, str]:
-    """ZREVRANGEBYLEX의 (max, min). before가 있으면 해당 checkpoint_id 미만만 포함한다."""
-    if before:
-        return "(" + before["configurable"]["checkpoint_id"], "-"
+    """ZREVRANGEBYLEX의 (max, min). before에 checkpoint_id가 있으면 그 id 미만만 포함한다. (없으면 무시)"""
+    before_id = get_checkpoint_id(before) if before else None
+    if before_id:
+        return "(" + str(before_id), "-"
     return "+", "-"
 
 

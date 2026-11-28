@@ -1,12 +1,17 @@
 from langchain_kipris_tools.kipris_api.korean import PatentSearchAPI
 from langchain_core.tools import BaseTool
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 import typing as t
+from langchain_kipris_tools.kipris_tools.validators import validation_error_message
+from langchain_kipris_tools.kipris_api.utils import KiprisInputError
 from langchain_kipris_tools.kipris_tools.notes import KOREAN_FORMAT_NOTE, RATE_LIMIT_NOTE
-from langchain_kipris_tools.kipris_api.korean.codes import LastValue, SortSpec
+from langchain_kipris_tools.kipris_api.korean.codes import PARAM_ALIASES, LastValue, SortSpec
 from langchain_kipris_tools.kipris_tools.output import to_tool_output
 
 class PatentSearchArgs(BaseModel):
+    # 알 수 없는 필드는 조용히 버려지지 않고 오류로 LLM에 전달된다. (예전 이름은 도구의 _parse_input 에서 변환)
+    model_config = ConfigDict(extra="forbid")
+
     word: str = Field("", description="Search query, default is an empty string. this field can be empty")
     invention_title: t.Optional[str] = Field("", description="Invention title keyword")
     astrt_cont: t.Optional[str] = Field("", description="Abstract keyword")
@@ -46,12 +51,19 @@ class PatentSearchTool(BaseTool):
     return_direct: bool = False
     response_format: t.Literal["content", "content_and_artifact"] = "content_and_artifact"
     handle_tool_error: bool = True
+    handle_validation_error: t.Union[bool, str, t.Callable[..., str]] = validation_error_message
 
     def _run(self, word:str="", patent:bool=True, utility:bool=True, lastvalue:str='', page_no:int=1, num_of_rows:int=10, desc_sort:bool=True, sort_spec:str='AD', **kwargs)->t.Tuple[str, t.Any]:
         # args_schema의 기본값("")이 항상 kwargs로 넘어오므로, 값이 있는 필드만 센다.
         kwargs = {k: v for k, v in kwargs.items() if v not in (None, "")}
         if not word and not kwargs:
-            raise ValueError("you must provide word or other search fields")
+            raise KiprisInputError("you must provide word or other search fields")
 
         result = self.api.search(word=word, patent=patent, utility=utility, lastvalue=lastvalue, page_no=page_no, num_of_rows=num_of_rows, desc_sort=desc_sort, sort_spec=sort_spec, **kwargs)
         return to_tool_output(result)
+
+    def _parse_input(self, tool_input: t.Any, *args: t.Any, **kwargs: t.Any) -> t.Any:
+        # langchain-core는 입력에 있는 키만 통과시키는 버전이 있으므로, 검증 전에 예전 이름(abst_cont 등)을 서버 이름으로 바꾼다.
+        if isinstance(tool_input, dict):
+            tool_input = {PARAM_ALIASES.get(key, key): value for key, value in tool_input.items()}
+        return super()._parse_input(tool_input, *args, **kwargs)

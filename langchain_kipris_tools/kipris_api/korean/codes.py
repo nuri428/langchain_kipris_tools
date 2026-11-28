@@ -1,5 +1,6 @@
 import re
 import typing as t
+from langchain_kipris_tools.kipris_api.utils import KiprisInputError
 
 # 정렬 기준 (PD-공고일자, AD-출원일자, GD-등록일자, OPD-공개일자, FD-국제출원일자, FOD-국제공개일자, RD-우선권주장일자)
 SortSpec = t.Literal["AD", "PD", "GD", "OPD", "FD", "FOD", "RD"]
@@ -47,7 +48,7 @@ def normalize_search_params(params: t.Mapping[str, t.Any]) -> t.Dict[str, t.Any]
     for key, value in params.items():
         name = PARAM_ALIASES.get(key, key)
         if name not in SEARCH_FIELDS:
-            raise ValueError(f"unknown search field '{key}'. allowed: {sorted(SEARCH_FIELDS)}")
+            raise KiprisInputError(f"unknown search field '{key}'. allowed: {sorted(SEARCH_FIELDS)}")
         if isinstance(value, str):
             value = value.strip()
             if name.endswith("_date"):

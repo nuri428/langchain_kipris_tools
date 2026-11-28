@@ -2,6 +2,7 @@ from langchain_kipris_tools.kipris_api.korean import PatentFreeSearchAPI
 from langchain_core.tools import BaseTool
 from pydantic import BaseModel, Field
 import typing as t
+from langchain_kipris_tools.kipris_tools.validators import validation_error_message
 from langchain_kipris_tools.kipris_tools.notes import KOREAN_FORMAT_NOTE, RATE_LIMIT_NOTE
 from langchain_kipris_tools.kipris_api.korean.codes import LastValue, SortSpec
 from langchain_kipris_tools.kipris_tools.output import to_tool_output
@@ -25,6 +26,7 @@ class PatentKeywordSearchTool(BaseTool):
     return_direct: bool = False
     response_format: t.Literal["content", "content_and_artifact"] = "content_and_artifact"
     handle_tool_error: bool = True
+    handle_validation_error: t.Union[bool, str, t.Callable[..., str]] = validation_error_message
 
     def _run(self, word:str="", patent:bool=True, utility:bool=True, lastvalue:str="", docs_start:int=1, docs_count:int=10, desc_sort:bool=True, sort_spec:str="AD")->t.Tuple[str, t.Any]:
         result = self.api.search(word, patent=patent, utility=utility, lastvalue=lastvalue, docs_start=docs_start, docs_count=docs_count, sort_spec=sort_spec, desc_sort=desc_sort)

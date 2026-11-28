@@ -1,5 +1,5 @@
 from langchain_kipris_tools.kipris_api.abs_class import ABSKiprisAPI
-from langchain_kipris_tools.kipris_api.utils import get_nested_key_value
+from langchain_kipris_tools.kipris_api.utils import get_nested_key_value, KiprisInputError
 import typing as t
 import pandas as pd
 from langchain_kipris_tools.kipris_api.foreign.code import count_dict, sort_field_dict
@@ -33,9 +33,9 @@ class ForeignPatentInternationalApplicationNumberSearchAPI(ABSKiprisAPI):
             pd.DataFrame: _description_
         """
         if collection_values not in count_dict :
-            raise ValueError(f"collection_values must be in {count_dict.keys()}")
+            raise KiprisInputError(f"collection_values must be in {count_dict.keys()}")
         if sort_field not in sort_field_dict :
-            raise ValueError(f"sort_field must be in {sort_field_dict.keys()}")
+            raise KiprisInputError(f"sort_field must be in {sort_field_dict.keys()}")
         logger.info(f"international_application_number: {international_application_number}")
         response = self.common_call(api_url=self.api_url,
                                   api_key_field="accessKey",

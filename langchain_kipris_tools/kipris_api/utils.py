@@ -76,6 +76,14 @@ def get_nested_key_value(dictionary: t.Dict, nested_key: str, sep: str = ".", de
 DEFAULT_TIMEOUT = 30  # seconds
 
 
+class KiprisInputError(ToolException, ValueError):
+    """잘못된 입력(필수 값 누락, 알 수 없는 필드, 허용되지 않는 코드값 등).
+
+    ToolException 이므로 도구에서는 예외 대신 오류 메시지가 LLM에 전달되고,
+    ValueError 이기도 하므로 기존 `except ValueError` 코드도 계속 동작한다.
+    """
+
+
 class KiprisAPIError(ToolException):
     """KIPRIS API 호출 실패 (네트워크/HTTP/파싱/서비스 오류).
 
@@ -88,12 +96,20 @@ _SUCCESS_CODES = ("", "00", "0")
 
 
 def _check_service_header(json_data: t.Dict, safe_url: str) -> None:
-    """응답 헤더가 실패를 알리면 예외를 올린다. (실서버 확인: 정상 resultCode=00, 키 오류=30, 필수 파라미터 누락=11)
+    """응답이 실패를 알리면 예외를 올린다. (실서버 확인: 정상 resultCode=00, 키 오류=30, 파라미터 오류=10, 필수 파라미터 누락=11)
 
     - openapi/rest 계열: header.resultCode / resultMsg (successYN 없음)
     - kipo-api 계열: header.successYN=N 과 resultCode / resultMsg
+    - 공공데이터 게이트웨이 형식: <OpenAPI_ServiceResponse><cmmMsgHeader> (response 헤더 없이 오류가 올 수 있다)
     "검색 결과 0건"은 resultCode=00 이므로 오류가 아니다.
     """
+    gateway = json_data.get("OpenAPI_ServiceResponse")
+    if isinstance(gateway, dict):
+        header = gateway.get("cmmMsgHeader") or {}
+        code = str(header.get("returnReasonCode") or "").strip()
+        message = header.get("returnAuthMsg") or header.get("errMsg") or ""
+        raise KiprisAPIError(f"KIPRIS gateway error [{code}] {message} ({safe_url})")
+
     header = get_nested_key_value(json_data, "response.header")
     if not isinstance(header, dict):
         return
@@ -102,6 +118,9 @@ def _check_service_header(json_data: t.Dict, safe_url: str) -> None:
     if failed:
         message = header.get("resultMsg", "")
         raise KiprisAPIError(f"KIPRIS service error [{code}] {message} ({safe_url})")
+
+
+DEFAULT_TIMEOUT = 30  # seconds
 
 
 def get_response(url: str, timeout: float = DEFAULT_TIMEOUT) -> t.Dict:
@@ -115,10 +134,14 @@ def get_response(url: str, timeout: float = DEFAULT_TIMEOUT) -> t.Dict:
         t.Dict: 응답 dict
 
     Raises:
-        KiprisAPIError: 네트워크 오류, HTTP 오류, XML이 아닌 응답, 서비스가 명시한 실패.
+        KiprisAPIError: 네트워크 오류, HTTP 오류, XML이 아닌 응답, 서비스가 알린 실패.
             "결과 없음"은 오류가 아니며 정상 응답으로 반환된다.
     """
     safe_url = url.split("?", 1)[0]  # 쿼리스트링에는 API 키가 포함되므로 경로만 남긴다.
+    # 예외는 except 블록 **밖에서** 새로 던진다. except 안에서 던지면 원본 예외(전체 URL=API 키 포함)가
+    # __context__ 로 연쇄되어, 오류 리포터 등이 그 문자열을 수집할 수 있다.
+    failure: t.Optional[str] = None
+    json_data: t.Dict = {}
     try:
         key_str = datetime.datetime.strftime(datetime.datetime.now(), "%H:%M:%S")
 
@@ -129,24 +152,22 @@ def get_response(url: str, timeout: float = DEFAULT_TIMEOUT) -> t.Dict:
         try:
             dict_type = xmltodict.parse(response_text)
         except ExpatError:
-            raise KiprisAPIError(
-                f"response is not xml ({safe_url}) response: {mask_api_key(response_text[:100])}"
-            ) from None
-        json_data = json.loads(json.dumps(dict_type))
-        result_header = get_nested_key_value(json_data, "response.header", default_value="")
-        logger.info("__kipris__:[%s]:[%s] :result header : [%s]", key_str, safe_url, result_header)
-        _check_service_header(json_data, safe_url)
-        return json_data
-
-    except KiprisAPIError:
-        raise
+            failure = f"response is not xml ({safe_url}) response: {mask_api_key(response_text[:100])}"
+        else:
+            json_data = json.loads(json.dumps(dict_type))
+            result_header = get_nested_key_value(json_data, "response.header", default_value="")
+            logger.info("__kipris__:[%s]:[%s] :result header : [%s]", key_str, safe_url, result_header)
     except requests.exceptions.RequestException as e:
-        # requests 예외 메시지에는 전체 URL(API 키 포함)이 들어 있으므로 마스킹하고 원인 연쇄는 끊는다.
-        message = f"{type(e).__name__}: {mask_api_key(str(e))}"
-        logger.error("request error [%s]: %s", safe_url, message)
-        raise KiprisAPIError(message) from None
+        failure = f"{type(e).__name__}: {mask_api_key(str(e))}"
+        logger.error("request error [%s]: %s", safe_url, failure)
     except Exception as e:
-        message = f"{type(e).__name__}: {mask_api_key(str(e))}"
-        logger.error("unexpected error [%s]: %s", safe_url, message)
+        failure = f"{type(e).__name__}: {mask_api_key(str(e))}"
+        logger.error("unexpected error [%s]: %s", safe_url, failure)
         logger.debug(mask_api_key(traceback.format_exc()))
-        raise KiprisAPIError(message) from None
+
+    if failure is not None:
+        raise KiprisAPIError(failure)
+    if not isinstance(json_data, dict) or not json_data:
+        raise KiprisAPIError(f"empty response ({safe_url})")
+    _check_service_header(json_data, safe_url)
+    return json_data

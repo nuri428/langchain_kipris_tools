@@ -1,5 +1,5 @@
 from langchain_kipris_tools.kipris_api.abs_class import ABSKiprisAPI
-from langchain_kipris_tools.kipris_api.utils import get_nested_key_value
+from langchain_kipris_tools.kipris_api.utils import get_nested_key_value, KiprisInputError
 import typing as t
 import pandas as pd
 from logging import getLogger
@@ -21,7 +21,7 @@ class PatentSummarySearchAPI(ABSKiprisAPI):
             pd.DataFrame: _description_
         """
         if not application_number:
-            raise ValueError("application_number is required")
+            raise KiprisInputError("application_number is required")
 
         logger.info(f"application_number: {application_number}")        
         

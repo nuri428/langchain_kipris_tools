@@ -1,12 +1,19 @@
 from langchain_kipris_tools.kipris_api.korean import PatentApplicationNumberSearchAPI
 from langchain_core.tools import BaseTool
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 import typing as t
+from langchain_kipris_tools.kipris_tools.validators import validation_error_message
+from langchain_kipris_tools.kipris_tools.validators import normalize_application_number
 from langchain_kipris_tools.kipris_tools.notes import KOREAN_FORMAT_NOTE, RATE_LIMIT_NOTE
 from langchain_kipris_tools.kipris_api.korean.codes import LastValue, SortSpec
 from langchain_kipris_tools.kipris_tools.output import to_tool_output
 class PatentApplicationNumberSearchArgs(BaseModel):
-    application_number: str = Field(min_length=13,max_length=13, description="Application number is required")
+    application_number: str = Field(..., description="Application number, 13 digits (hyphens allowed)")
+
+    @field_validator("application_number")
+    @classmethod
+    def _normalize_application_number(cls, value: str) -> str:
+        return normalize_application_number(value, allow_empty=False)
     docs_start: int = Field(1, ge=1, description="Start index for documents, default is 1")
     docs_count: int = Field(10, ge=1, le=500, description="Number of documents to return, default is 10, range is 1-500")
     patent: bool = Field(True, description="Include patents, default is True")
@@ -24,6 +31,7 @@ class PatentApplicationNumberSearchTool(BaseTool):
     return_direct: bool = False
     response_format: t.Literal["content", "content_and_artifact"] = "content_and_artifact"
     handle_tool_error: bool = True
+    handle_validation_error: t.Union[bool, str, t.Callable[..., str]] = validation_error_message
 
     def _run(self, application_number:str, docs_start:int=1, docs_count:int=10, patent:bool=True, utility:bool=True, lastvalue:str="", sort_spec:str="AD", desc_sort:bool=True)->t.Tuple[str, t.Any]:
         result = self.api.search(application_number, docs_start, docs_count, patent, utility, lastvalue, sort_spec, desc_sort)
