@@ -1,0 +1,150 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  # release.yml 이 태그 릴리스 전에 같은 검사를 재사용한다.
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      live:
+        description: "실제 KIPRIS 서버를 호출하는 테스트(live)도 실행 (저장소 시크릿 KIPRIS_API_KEY 필요)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # 네트워크와 시크릿이 필요 없는 단위 테스트. fork PR 에서도 실행된다.
+  unit:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+    env:
+      # 저장소의 .python-version(3.11.9) 때문에 `uv run` 이 매트릭스와 다른 Python 으로 환경을 다시 만들지 않도록
+      # sync 와 run 모두에 적용되는 UV_PYTHON 으로 지정한다.
+      UV_PYTHON: ${{ matrix.python-version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      # --locked: uv.lock 이 pyproject.toml 과 어긋나 있으면 실패한다.
+      - name: Install dependencies (langgraph extra 포함)
+        run: uv sync --locked --extra langgraph
+
+      - name: Show Python version
+        run: uv run python -c "import sys; print(sys.version); assert sys.version.startswith('${{ matrix.python-version }}'), 'wrong interpreter'"
+
+      - name: Lint (ruff)
+        run: uv run ruff check langchain_kipris_tools tests
+
+      - name: Type check (mypy)
+        run: uv run mypy langchain_kipris_tools --ignore-missing-imports
+
+      - name: Unit tests
+        # pyproject 의 addopts 가 live 테스트를 제외한다.
+        run: uv run pytest -q --cov=langchain_kipris_tools --cov-report=term-missing
+
+  # extras(langgraph/redis) 없이 설치했을 때 핵심 기능과 테스트가 동작하는지 확인한다.
+  core-only:
+    runs-on: ubuntu-latest
+    env:
+      UV_PYTHON: "3.10"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Install dependencies (extras 없음)
+        run: |
+          uv sync --locked --no-dev
+          uv pip install pytest pytest-asyncio
+      - name: Core import smoke test
+        run: |
+          uv run --no-sync python -c "
+          import langchain_kipris_tools as k
+          assert k.__version__ != '0.0.0+unknown', k.__version__
+          from langchain_kipris_tools import LangChainKiprisTools
+          t = LangChainKiprisTools(); t.set_api_key('dummy')
+          assert len(t.get_tools()) == 12
+          try:
+              import langgraph
+              raise SystemExit('langgraph must not be installed in core-only job')
+          except ImportError:
+              print('core import ok without langgraph extra')
+          "
+      - name: Core tests (langgraph 가 필요한 테스트는 skip)
+        run: uv run --no-sync pytest -q -p no:cacheprovider
+
+  # 배포 산출물을 uv.lock 과 무관하게 pip 로 새 venv 에 설치해 확인한다.
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Build sdist and wheel
+        run: uv build --out-dir dist
+      - name: Check artifacts contain no secrets
+        run: |
+          if tar tzf dist/*.tar.gz | grep -E '(^|/)\.env($|\.)'; then echo "::error::.env file in sdist"; exit 1; fi
+          if unzip -l dist/*.whl | grep -E '\.env($|\.)'; then echo "::error::.env file in wheel"; exit 1; fi
+      - name: Install the wheel in a fresh venv (pip, no lockfile)
+        run: |
+          python3 -m venv /tmp/smoke
+          /tmp/smoke/bin/pip install --quiet dist/*.whl
+          KIPRIS_API_KEY=dummy /tmp/smoke/bin/python -c "
+          import importlib.metadata as m, langchain_kipris_tools as k
+          assert m.version('langchain-kipris-tools') == k.__version__
+          from langchain_kipris_tools import LangChainKiprisTools
+          assert len(LangChainKiprisTools().get_tools()) == 12
+          print('wheel ok', k.__version__)
+          "
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  # 실제 KIPRIS 서버를 호출한다. 수동 실행(workflow_dispatch + live=true)에서만 돈다.
+  live:
+    if: github.event_name == 'workflow_dispatch' && inputs.live
+    runs-on: ubuntu-latest
+    env:
+      UV_PYTHON: "3.12"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Check secret
+        id: secret
+        env:
+          KIPRIS_API_KEY: ${{ secrets.KIPRIS_API_KEY }}
+        run: |
+          if [ -z "$KIPRIS_API_KEY" ]; then
+            echo "::warning::저장소 시크릿 KIPRIS_API_KEY 가 없어 live 테스트를 건너뜁니다."
+            echo "available=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Install dependencies
+        if: steps.secret.outputs.available == 'true'
+        run: uv sync --locked --extra langgraph
+      - name: Live tests
+        if: steps.secret.outputs.available == 'true'
+        env:
+          KIPRIS_API_KEY: ${{ secrets.KIPRIS_API_KEY }}
+        run: uv run pytest -m live -q -p no:cacheprovider

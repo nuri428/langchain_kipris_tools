@@ -364,6 +364,20 @@ Streamlit 예제
 - 2024-11-10
     - 최초 작성
 
+## CI / 릴리스 자동화 (GitHub Actions)
+
+- **CI (`.github/workflows/ci.yml`)**: `main`으로 push, PR 시 실행됩니다.
+  - `unit`: Python 3.10 / 3.11 / 3.12 / 3.13 매트릭스에서 `ruff`, `mypy`, 단위 테스트 (`uv sync --locked`로 `uv.lock` 불일치도 검출)
+  - `core-only`: `langgraph`/`redis` extra 없이 설치했을 때 핵심 기능과 테스트 확인
+  - `build`: sdist/wheel을 빌드해 비밀 파일 포함 여부를 검사하고, `pip`로 새 venv에 설치해 import 확인
+- **실서버 테스트(`live`)**: 기본 CI에서는 실행되지 않습니다. 저장소 시크릿 `KIPRIS_API_KEY`를 등록한 뒤 Actions 탭에서 `CI`를 수동 실행(`Run workflow`, `live` 체크)하세요. 시크릿이 없으면 건너뜁니다.
+- **릴리스 (`.github/workflows/release.yml`)**: `v*.*.*` 태그를 push하면 태그와 `pyproject.toml` 버전이 같은지 확인하고 CI를 통과한 뒤 GitHub 릴리스를 만들어 wheel/sdist를 첨부합니다. 이미 수동으로 만든 릴리스가 있으면 노트는 유지하고 파일만 갱신합니다. **PyPI에는 배포하지 않습니다.**
+
+```bash
+# 릴리스 순서: pyproject.toml 버전 변경 -> 커밋/push -> 태그
+git tag -a v0.1.1 -m "0.1.1" && git push origin v0.1.1
+```
+
 ## 개발 환경 (uv)
 
 ```bash

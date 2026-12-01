@@ -1,0 +1,52 @@
+name: Release
+
+# v0.1.0 같은 태그를 push 하면 검사를 통과한 뒤 GitHub 릴리스를 만들고 wheel/sdist 를 첨부한다.
+# PyPI 에는 배포하지 않는다.
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+jobs:
+  verify-tag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag must match pyproject version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          VERSION=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          if [ "v${VERSION}" != "${TAG}" ]; then
+            echo "::error::태그(${TAG})와 pyproject 버전(v${VERSION})이 다릅니다."
+            exit 1
+          fi
+          echo "tag ${TAG} matches version ${VERSION}"
+
+  checks:
+    needs: verify-tag
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: [verify-tag, checks]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # 릴리스 생성과 파일 첨부에만 필요하다
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Build
+        run: uv build --out-dir dist
+      - name: Create release or attach files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # 이미 수동으로 만든 릴리스(노트 포함)가 있으면 노트는 그대로 두고 파일만 갱신한다.
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "$TAG" --generate-notes --verify-tag
+          fi
