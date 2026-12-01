@@ -288,6 +288,13 @@ Streamlit 예제
 
 변경 내역 
 
+- 2026-12-02 (v0.1.1)
+    - Redis checkpoint saver: `checkpoint_id`를 직접 지정해 조회할 때 인덱스를 정리하지 않도록 수정 (조회 중 같은 id로 `put`이 끼면 방금 저장된 체크포인트가 인덱스에서 지워지던 경쟁 상태), `delete_thread`가 인덱스에 id가 없는 고아 `checkpoint`/`writes` 키까지 정리
+    - 응답 루트가 `response`가 아닌 XML(점검 페이지, 알 수 없는 오류 문서, 빈 `OpenAPI_ServiceResponse`)을 "결과 0건"이 아니라 `KiprisAPIError`로 처리, 서버가 돌려준 오류 메시지에도 API 키 마스킹 적용
+    - 출원번호 검증에서 전각 등 ASCII가 아닌 숫자 거부
+    - 모든 도구 스키마에서 알 수 없는 필드를 오류로 알림 (`korean_patent_search`뿐 아니라 전체 도구), 필드 필터가 없는 도구 설명에서는 날짜/IPC/등록번호 안내를 제거
+    - GitHub Actions 추가: CI(Python 3.10~3.13 매트릭스, ruff, mypy, 단위 테스트, extras 없는 핵심 검증, 빌드 산출물 검사)와 `v*.*.*` 태그 기반 릴리스 자동화
+
 - 2026-11-29 (v0.1.0)
     - **호환성이 깨지는 변경**: 도구 반환 형식(DataFrame -> JSON 문자열 + artifact), 도구 이름(`patent_applicant_search` -> `korean_patent_applicant_search`), `desc_sort` API 기본값(False -> True), 입력 검증 추가, 고급검색 파라미터 이름, Python 3.10 이상 필요
     - 버그 수정: 키 없이 import 가능, 키워드 검색 KeyError, API 키 로그 노출, URL 인코딩 일원화 등
