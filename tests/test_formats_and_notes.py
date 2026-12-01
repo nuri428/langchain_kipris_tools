@@ -113,15 +113,26 @@ def test_all_twelve_tools_have_rate_limit_note():
     assert all("초당 100회" in t.description for t in tools)
 
 
-@pytest.mark.parametrize(
-    "tool_cls",
-    [KoreanPatentKeywordSearchTool, KoreanPatentSearchTool, KoreanPatentApplicantSearchTool, KoreanPatentRighterSearchTool,
-     KoreanPatentApplicationNumberSearchTool],
-)  # fmt: skip
-def test_korean_search_tool_descriptions_explain_formats(tool_cls):
+SEARCH_TOOLS = [KoreanPatentKeywordSearchTool, KoreanPatentSearchTool, KoreanPatentApplicantSearchTool,
+                KoreanPatentRighterSearchTool, KoreanPatentApplicationNumberSearchTool]  # fmt: skip
+
+
+@pytest.mark.parametrize("tool_cls", SEARCH_TOOLS)
+def test_korean_search_tools_explain_common_options(tool_cls):
     d = tool_cls().description
-    for hint in ("YYYYMMDD", "13 digits", "1012345670000", "H01M", "lastvalue", "at most 500"):
+    for hint in ("lastvalue", "sort_spec", "at most 500"):
         assert hint in d, hint
+
+
+def test_field_format_notes_only_on_the_tool_that_has_those_fields():
+    # 날짜/IPC/등록번호 필터는 korean_patent_search 에만 있다. 다른 도구 설명에 그 필드 안내가 있으면 LLM이 시도한다.
+    assert all(h in KoreanPatentSearchTool().description for h in ("YYYYMMDD", "1012345670000", "H01M", "13 digits"))
+    for tool_cls in SEARCH_TOOLS:
+        if tool_cls is KoreanPatentSearchTool:
+            continue
+        d = tool_cls().description
+        assert "YYYYMMDD" not in d and "H01M" not in d and "1012345670000" not in d, tool_cls.__name__
+    assert "13 digits" in KoreanPatentApplicationNumberSearchTool().description
 
 
 @pytest.mark.parametrize("tool_cls", [KoreanPatentSummarySearchTool, KoreanPatentDetailSearchTool])

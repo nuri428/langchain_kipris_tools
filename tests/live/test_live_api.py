@@ -112,8 +112,9 @@ def test_advanced_search_field_names_are_accepted_by_server(field):
 
 
 def test_advanced_search_filters_actually_apply():
-    df = PatentSearchAPI().search("", applicant="삼성전자", num_of_rows=5)
-    assert not df.empty and all("삼성전자" in a for a in df["applicantName"])
+    df = PatentSearchAPI().search("", applicant="삼성전자", num_of_rows=20)
+    names = df["applicantName"].dropna()  # 일부 행은 출원인명이 비어 있을 수 있다 (데이터에 따라 달라진다)
+    assert len(names) >= 1 and all("삼성전자" in n for n in names)
 
 
 # ---- 오류 응답이 예외로 드러나는가 (이전에는 빈 결과로 묻혔다) ----

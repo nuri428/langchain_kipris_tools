@@ -7,7 +7,7 @@ def normalize_application_number(value: str, *, allow_empty: bool = False) -> st
     cleaned = re.sub(r"[\s-]", "", value or "")
     if not cleaned and allow_empty:
         return ""
-    if not (len(cleaned) == 13 and cleaned.isdigit()):
+    if not re.fullmatch(r"[0-9]{13}", cleaned):  # str.isdigit() 은 전각 숫자(１０２…)도 허용하므로 쓰지 않는다
         raise ValueError("application_number must be 13 digits, e.g. 1020250010491 (hyphens allowed, no other characters)")
     return cleaned
 

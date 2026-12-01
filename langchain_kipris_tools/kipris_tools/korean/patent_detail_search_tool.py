@@ -1,6 +1,6 @@
 from langchain_kipris_tools.kipris_api.korean import PatentDetailSearchAPI
 from langchain_core.tools import BaseTool
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 import typing as t
 from langchain_kipris_tools.kipris_tools.validators import validation_error_message
 from langchain_kipris_tools.kipris_tools.validators import normalize_application_number
@@ -9,6 +9,8 @@ from langchain_kipris_tools.kipris_tools.notes import APPLICATION_NUMBER_NOTE, R
 from langchain_kipris_tools.kipris_tools.output import to_tool_output
 
 class PatentDetailSearchArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")  # 알 수 없는 필드는 조용히 버리지 않고 오류로 LLM에 전달한다
+
     application_number: str = Field("", description="Application number")    
 
     @field_validator("application_number")

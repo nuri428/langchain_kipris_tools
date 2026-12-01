@@ -1,6 +1,6 @@
 from langchain_kipris_tools.kipris_api.foreign import ForeignPatentApplicantSearchAPI
 from langchain_core.tools import BaseTool
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 import typing as t
 from langchain_kipris_tools.kipris_tools.validators import validation_error_message
 from langchain_kipris_tools.kipris_api.utils import KiprisInputError
@@ -12,6 +12,8 @@ from logging import getLogger
 logger = getLogger(__name__)
 
 class ForeignPatentApplicantSearchArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")  # 알 수 없는 필드는 조용히 버리지 않고 오류로 LLM에 전달한다
+
     applicant: str = Field("", description="applicant, it must be filled, ")
     current_page: t.Optional[int] = Field(1, ge=1, description="Current page number, starts at 1")
     sort_field: t.Optional[SortField] = Field("AD", description="Sort field: AD, PD, GD, OPD, FD, FOD, RD")

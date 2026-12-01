@@ -1,6 +1,6 @@
 from langchain_kipris_tools.kipris_api.foreign import ForeignPatentFreeSearchAPI
 from langchain_core.tools import BaseTool
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 import typing as t
 from langchain_kipris_tools.kipris_tools.validators import validation_error_message
 from langchain_kipris_tools.kipris_api.utils import KiprisInputError
@@ -9,6 +9,8 @@ from langchain_kipris_tools.kipris_tools.output import to_tool_output
 from langchain_kipris_tools.kipris_api.foreign.code import CollectionValues, SortField, count_dict, sort_field_dict
 
 class ForeignPatentFreeSearchArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")  # 알 수 없는 필드는 조용히 버리지 않고 오류로 LLM에 전달한다
+
     free: str = Field("", description="Search query, default is an empty string. this value should be english or collection_values's value if this is empty, then i should ask user to input query.")
     current_page: t.Optional[int] = Field(1, ge=1, description="Current page number, starts at 1")
     sort_field: t.Optional[SortField] = Field("AD", description="Sort field: AD, PD, GD, OPD, FD, FOD, RD")

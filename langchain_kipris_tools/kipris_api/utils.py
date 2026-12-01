@@ -73,9 +73,6 @@ def get_nested_key_value(dictionary: t.Dict, nested_key: str, sep: str = ".", de
         logger.error(e)
         return default_value
 
-DEFAULT_TIMEOUT = 30  # seconds
-
-
 class KiprisInputError(ToolException, ValueError):
     """잘못된 입력(필수 값 누락, 알 수 없는 필드, 허용되지 않는 코드값 등).
 
@@ -103,12 +100,16 @@ def _check_service_header(json_data: t.Dict, safe_url: str) -> None:
     - 공공데이터 게이트웨이 형식: <OpenAPI_ServiceResponse><cmmMsgHeader> (response 헤더 없이 오류가 올 수 있다)
     "검색 결과 0건"은 resultCode=00 이므로 오류가 아니다.
     """
-    gateway = json_data.get("OpenAPI_ServiceResponse")
-    if isinstance(gateway, dict):
-        header = gateway.get("cmmMsgHeader") or {}
+    if "OpenAPI_ServiceResponse" in json_data:  # 빈 요소(<OpenAPI_ServiceResponse/>)여도 정상 응답이 아니다
+        gateway = json_data["OpenAPI_ServiceResponse"]
+        header = (gateway.get("cmmMsgHeader") if isinstance(gateway, dict) else None) or {}
         code = str(header.get("returnReasonCode") or "").strip()
-        message = header.get("returnAuthMsg") or header.get("errMsg") or ""
+        message = mask_api_key(str(header.get("returnAuthMsg") or header.get("errMsg") or ""))
         raise KiprisAPIError(f"KIPRIS gateway error [{code}] {message} ({safe_url})")
+
+    if "response" not in json_data:  # 점검 페이지(XHTML)나 알 수 없는 오류 문서가 "결과 0건"으로 통과하지 않게 한다
+        roots = ", ".join(list(json_data)[:3])
+        raise KiprisAPIError(f"unexpected response format (root: {roots}) ({safe_url})")
 
     header = get_nested_key_value(json_data, "response.header")
     if not isinstance(header, dict):
@@ -116,7 +117,7 @@ def _check_service_header(json_data: t.Dict, safe_url: str) -> None:
     code = str(header.get("resultCode") or "").strip()
     failed = str(header.get("successYN", "")).upper() == "N" or code not in _SUCCESS_CODES
     if failed:
-        message = header.get("resultMsg", "")
+        message = mask_api_key(str(header.get("resultMsg", "")))  # 서버가 요청 URL 을 되돌려 줄 가능성에 대비
         raise KiprisAPIError(f"KIPRIS service error [{code}] {message} ({safe_url})")
 
 

@@ -21,9 +21,11 @@ from .util import (
     _id_range,
     _load_writes,
     _make_redis_checkpoint_key,
+    _make_redis_checkpoint_writes_key,
     _make_redis_index_key,
     _make_redis_writes_index_key,
     _matches_filter,
+    _owner_of_key,
     _parse_redis_checkpoint_data,
     _parse_redis_checkpoint_writes_key,
     _parse_redis_index_key,
@@ -136,23 +138,26 @@ class AsyncRedisSaver(BaseCheckpointSaver):
         index_key = _make_redis_index_key(thread_id, checkpoint_ns)
 
         if checkpoint_id:
+            # 호출자가 지정한 id 는 인덱스에서 읽은 것이 아니므로 정리하지 않는다. (조회 중 같은 id 로 put 이 들어와도 인덱스를 지우지 않는다)
             return await self._aload_tuple(thread_id, checkpoint_ns, checkpoint_id)
         while True:  # TTL로 만료된 최신 id는 인덱스에서 지우고 그 다음 최신으로 넘어간다
             latest = await self.conn.zrevrange(index_key, 0, 0)
             if not latest:
                 return None
-            item = await self._aload_tuple(thread_id, checkpoint_ns, _as_str(latest[0]))
+            item = await self._aload_tuple(thread_id, checkpoint_ns, _as_str(latest[0]), prune=True)
             if item is not None:
                 return item
 
     async def _aload_tuple(
-        self, thread_id: str, checkpoint_ns: str, checkpoint_id: str
+        self, thread_id: str, checkpoint_ns: str, checkpoint_id: str, *, prune: bool = False
     ) -> Optional[CheckpointTuple]:
+        """체크포인트를 읽는다. prune=True 는 id 를 인덱스에서 읽은 경우에만 쓴다 (만료된 id 의 지연 정리)."""
         key = _make_redis_checkpoint_key(thread_id, checkpoint_ns, checkpoint_id)
         data = await self.conn.hgetall(key)
         if not data or b"checkpoint" not in data or b"metadata" not in data:
-            # 없거나 TTL로 만료된 체크포인트: 인덱스에 id만 남아 계속 쌓이지 않도록 지연 정리한다.
-            await self.conn.zrem(_make_redis_index_key(thread_id, checkpoint_ns), checkpoint_id)
+            # 인덱스에서 읽은 id 인데 해시가 없다 = TTL 만료. 인덱스에 id만 남아 계속 쌓이지 않도록 지연 정리한다.
+            if prune:
+                await self.conn.zrem(_make_redis_index_key(thread_id, checkpoint_ns), checkpoint_id)
             return None
         pending_writes = await self._aload_pending_writes(thread_id, checkpoint_ns, checkpoint_id)
         return _parse_redis_checkpoint_data(self.serde, key, data, pending_writes=pending_writes)
@@ -198,7 +203,7 @@ class AsyncRedisSaver(BaseCheckpointSaver):
         # metadata 필터는 조회 후에 적용되므로, limit은 필터를 통과한 건수 기준으로 센다.
         count = 0
         for thread, ns, cid in await self._acandidates(config, before):
-            item = await self._aload_tuple(thread, ns, cid)
+            item = await self._aload_tuple(thread, ns, cid, prune=True)
             if item is None or not _matches_filter(item.metadata, filter):
                 continue
             yield item
@@ -231,6 +236,25 @@ class AsyncRedisSaver(BaseCheckpointSaver):
                 pipe.delete(_make_redis_checkpoint_key(thread, ns, cid))
             pipe.zrem(index_key, *checkpoint_ids)
             await pipe.execute()
+        await self._adelete_orphans(thread_id)
+
+    async def _adelete_orphans(self, thread_id: str) -> None:
+        """이 thread 의 키 중 **인덱스에 id 가 없는** 체크포인트/writes 를 정리한다.
+
+        인덱스에 id 가 있는 키는 동시에 put 된 새 체크포인트일 수 있으므로 건드리지 않는다.
+        (TTL 로 체크포인트가 먼저 만료되어 인덱스에서 정리된 뒤 남은 writes 등)
+        """
+        patterns = (
+            _make_redis_checkpoint_key(thread_id, None, None),
+            _make_redis_writes_index_key(thread_id, None, None),
+            _make_redis_checkpoint_writes_key(thread_id, None, None, None, None),
+        )
+        for pattern in patterns:
+            keys = [_as_str(k) async for k in self.conn.scan_iter(match=pattern)]
+            for key in keys:
+                thread, ns, cid = _owner_of_key(key)
+                if await self.conn.zscore(_make_redis_index_key(thread, ns), cid) is None:
+                    await self.conn.delete(key)
 
     async def _aload_pending_writes(
         self, thread_id: str, checkpoint_ns: str, checkpoint_id: str

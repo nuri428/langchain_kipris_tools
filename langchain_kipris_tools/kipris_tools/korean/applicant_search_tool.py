@@ -1,12 +1,14 @@
 from langchain_kipris_tools.kipris_api.korean import PatentApplicantSearchAPI
 from langchain_core.tools import BaseTool
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 import typing as t
 from langchain_kipris_tools.kipris_tools.validators import validation_error_message
-from langchain_kipris_tools.kipris_tools.notes import KOREAN_FORMAT_NOTE, RATE_LIMIT_NOTE
+from langchain_kipris_tools.kipris_tools.notes import KOREAN_COMMON_NOTE, RATE_LIMIT_NOTE
 from langchain_kipris_tools.kipris_api.korean.codes import LastValue, SortSpec
 from langchain_kipris_tools.kipris_tools.output import to_tool_output
 class PatentApplicantSearchArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")  # 알 수 없는 필드는 조용히 버리지 않고 오류로 LLM에 전달한다
+
     applicant: str = Field(..., description="Applicant name is required")
     docs_start: int = Field(1, ge=1, description="Start index for documents, default is 1")
     docs_count: int = Field(10, ge=1, le=500, description="Number of documents to return, default is 10, range is 1-500")
@@ -19,7 +21,7 @@ class PatentApplicantSearchArgs(BaseModel):
 
 class PatentApplicantSearchTool(BaseTool):
     name:str = "korean_patent_applicant_search"
-    description:str = "patent search by applicant name, this tool is for korean patent search" + KOREAN_FORMAT_NOTE + RATE_LIMIT_NOTE
+    description:str = "patent search by applicant name, this tool is for korean patent search" + KOREAN_COMMON_NOTE + RATE_LIMIT_NOTE
     api:PatentApplicantSearchAPI = Field(default_factory=PatentApplicantSearchAPI)
     args_schema:t.Type[BaseModel] = PatentApplicantSearchArgs
     return_direct: bool = False

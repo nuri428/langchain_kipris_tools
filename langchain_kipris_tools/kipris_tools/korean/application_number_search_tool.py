@@ -1,13 +1,15 @@
 from langchain_kipris_tools.kipris_api.korean import PatentApplicationNumberSearchAPI
 from langchain_core.tools import BaseTool
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 import typing as t
 from langchain_kipris_tools.kipris_tools.validators import validation_error_message
 from langchain_kipris_tools.kipris_tools.validators import normalize_application_number
-from langchain_kipris_tools.kipris_tools.notes import KOREAN_FORMAT_NOTE, RATE_LIMIT_NOTE
+from langchain_kipris_tools.kipris_tools.notes import APPLICATION_NUMBER_NOTE, KOREAN_COMMON_NOTE, RATE_LIMIT_NOTE
 from langchain_kipris_tools.kipris_api.korean.codes import LastValue, SortSpec
 from langchain_kipris_tools.kipris_tools.output import to_tool_output
 class PatentApplicationNumberSearchArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")  # 알 수 없는 필드는 조용히 버리지 않고 오류로 LLM에 전달한다
+
     application_number: str = Field(..., description="Application number, 13 digits (hyphens allowed)")
 
     @field_validator("application_number")
@@ -25,7 +27,7 @@ class PatentApplicationNumberSearchArgs(BaseModel):
 
 class PatentApplicationNumberSearchTool(BaseTool):
     name:str = "korean_patent_application_number_search"
-    description:str = "patent search by application number, this tool is for korean patent search" + KOREAN_FORMAT_NOTE + RATE_LIMIT_NOTE
+    description:str = "patent search by application number, this tool is for korean patent search" + APPLICATION_NUMBER_NOTE + KOREAN_COMMON_NOTE + RATE_LIMIT_NOTE
     api:PatentApplicationNumberSearchAPI = Field(default_factory=PatentApplicationNumberSearchAPI)
     args_schema:t.Type[BaseModel] = PatentApplicationNumberSearchArgs
     return_direct: bool = False

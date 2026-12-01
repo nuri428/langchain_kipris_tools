@@ -1,12 +1,14 @@
 from langchain_kipris_tools.kipris_api.korean.righter_search_api import PatentRighterSearchAPI
 from langchain_core.tools import BaseTool
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 import typing as t
 from langchain_kipris_tools.kipris_tools.validators import validation_error_message
-from langchain_kipris_tools.kipris_tools.notes import KOREAN_FORMAT_NOTE, RATE_LIMIT_NOTE
+from langchain_kipris_tools.kipris_tools.notes import KOREAN_COMMON_NOTE, RATE_LIMIT_NOTE
 from langchain_kipris_tools.kipris_api.korean.codes import LastValue, SortSpec
 from langchain_kipris_tools.kipris_tools.output import to_tool_output
 class PatentRighterSearchArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")  # 알 수 없는 필드는 조용히 버리지 않고 오류로 LLM에 전달한다
+
     righter: str = Field(...,min_length=1, max_length=100, description="Righter name is required")
     docs_start: int = Field(1, ge=1, description="Start index for documents, default is 1")
     docs_count: int = Field(10, ge=1, le=500, description="Number of documents to return, default is 10, range is 1-500")
@@ -19,7 +21,7 @@ class PatentRighterSearchArgs(BaseModel):
 
 class PatentRighterSearchTool(BaseTool):
     name:str = "korean_patent_righter_search"
-    description:str = "patent search by righter name. this tool is for korean patent search" + KOREAN_FORMAT_NOTE + RATE_LIMIT_NOTE
+    description:str = "patent search by righter name. this tool is for korean patent search" + KOREAN_COMMON_NOTE + RATE_LIMIT_NOTE
     api:PatentRighterSearchAPI = Field(default_factory=PatentRighterSearchAPI)
     args_schema:t.Type[BaseModel] = PatentRighterSearchArgs
     return_direct: bool = False

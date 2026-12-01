@@ -329,3 +329,103 @@ async def test_async_delete_thread_keeps_checkpoint_put_concurrently():
     conn.zrange = original
     assert (await saver.aget_tuple(_cfg("t"))).config["configurable"]["checkpoint_id"] == "002"
     assert await saver.aget_tuple(_cfg("t", cid="001")) is None
+
+
+# ================= 최종 재리뷰 (1번, 4번) =================
+def test_explicit_id_lookup_does_not_prune_index_when_put_races():
+    """명시 id 조회 중 같은 id 로 put 이 끼어도 방금 저장된 체크포인트를 인덱스에서 지우지 않는다."""
+    server = fakeredis.FakeServer()  # 두 클라이언트가 같은 서버를 공유한다
+    conn = fakeredis.FakeRedis(server=server)
+    reader = RedisSaver(conn)
+    writer = RedisSaver(fakeredis.FakeRedis(server=server))
+    _put(reader, "t", "001")
+
+    original_hgetall = conn.hgetall
+    injected = []
+
+    def hgetall_then_concurrent_put(key, *a, **k):
+        result = original_hgetall(key, *a, **k)  # 아직 없는 id 를 읽는다 (빈 결과)
+        if not injected and not result and b"002" in key.encode():
+            injected.append(True)
+            _put(writer, "t", "002")  # 읽기와 (구 구현의) ZREM 사이에 다른 클라이언트의 put
+        return result
+
+    conn.hgetall = hgetall_then_concurrent_put
+    assert reader.get_tuple(_cfg("t", cid="002")) is None  # 이 시점에는 아직 없었다
+    conn.hgetall = original_hgetall
+
+    assert injected
+    # 새로 저장된 체크포인트가 인덱스에서 사라지지 않았다 (이전 구현: 최신이 001 로 되돌아감)
+    assert reader.get_tuple(_cfg("t")).config["configurable"]["checkpoint_id"] == "002"
+    assert _ids(reader.list(_cfg("t"))) == ["002", "001"]
+
+
+@pytest.mark.asyncio
+async def test_async_explicit_id_lookup_does_not_prune_index():
+    conn = fakeredis.FakeAsyncRedis()
+    saver = AsyncRedisSaver(conn)
+    await saver.aput(_cfg("t"), _cp("001"), {"step": 0}, {})
+    original = conn.hgetall
+    injected = []
+
+    async def hgetall_then_put(key, *a, **k):
+        result = await original(key, *a, **k)
+        if not injected and not result and b"002" in key.encode():
+            injected.append(True)
+            await saver.aput(_cfg("t"), _cp("002"), {"step": 0}, {})
+        return result
+
+    conn.hgetall = hgetall_then_put
+    assert await saver.aget_tuple(_cfg("t", cid="002")) is None
+    conn.hgetall = original
+    assert (await saver.aget_tuple(_cfg("t"))).config["configurable"]["checkpoint_id"] == "002"
+
+
+def test_index_derived_lookup_still_prunes_expired_ids():
+    conn = fakeredis.FakeRedis()
+    saver = RedisSaver(conn, ttl=60)
+    for cid in ("001", "002"):
+        _put(saver, "t", cid)
+    _expire(conn, "t", "002")
+    assert saver.get_tuple(_cfg("t")).config["configurable"]["checkpoint_id"] == "001"
+    assert _index_size(conn, "t") == 1  # 인덱스에서 읽은 id 는 계속 정리된다
+
+
+def test_delete_thread_cleans_orphan_writes_without_touching_others():
+    from langchain_kipris_tools.langgraph_ext.redis_checkpoint.util import _make_redis_index_key
+
+    conn = fakeredis.FakeRedis()
+    saver = RedisSaver(conn)
+    _put(saver, "t", "001")
+    _put(saver, "t", "002")
+    saver.put_writes(_cfg("t", cid="001"), [("a", 1)], "task")
+    saver.put_writes(_cfg("t", cid="002"), [("b", 2)], "task")
+    _put(saver, "other", "001")
+    saver.put_writes(_cfg("other", cid="001"), [("c", 3)], "task")
+    # 001 이 인덱스에서만 빠진 상태 (TTL 만료 후 지연 정리된 것과 같다): 체크포인트/writes 키는 남아 있다
+    conn.zrem(_make_redis_index_key("t", ""), "001")
+    before = {k.decode() for k in conn.keys("*")}
+    assert any("001" in k and k.startswith(("writes$t$", "windex$t$", "checkpoint$t$")) for k in before)
+
+    saver.delete_thread("t")
+
+    left = {k.decode() for k in conn.keys("*")}
+    assert not [k for k in left if "$t$" in k or k.endswith("$t")], left  # t 의 키가 하나도 남지 않는다
+    assert saver.get_tuple(_cfg("other")) is not None  # 다른 thread 는 보존
+    assert [v for _, _, v in saver.get_tuple(_cfg("other", cid="001")).pending_writes] == [3]
+
+
+@pytest.mark.asyncio
+async def test_async_delete_thread_cleans_orphans():
+    from langchain_kipris_tools.langgraph_ext.redis_checkpoint.util import _make_redis_index_key
+
+    conn = fakeredis.FakeAsyncRedis()
+    saver = AsyncRedisSaver(conn)
+    await saver.aput(_cfg("t"), _cp("001"), {"step": 0}, {})
+    await saver.aput_writes(_cfg("t", cid="001"), [("a", 1)], "task")
+    await saver.aput(_cfg("other"), _cp("001"), {"step": 0}, {})
+    await conn.zrem(_make_redis_index_key("t", ""), "001")
+    await saver.adelete_thread("t")
+    left = {k.decode() for k in await conn.keys("*")}
+    assert not [k for k in left if "$t$" in k or k.endswith("$t")], left
+    assert await saver.aget_tuple(_cfg("other")) is not None

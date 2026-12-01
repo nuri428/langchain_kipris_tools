@@ -97,11 +97,21 @@ def _parse_redis_index_key(redis_key: str) -> Tuple[str, str]:
     return unquote(thread_id), unquote(checkpoint_ns)
 
 
-def _make_redis_writes_index_key(thread_id: str, checkpoint_ns: str, checkpoint_id: str) -> str:
-    """체크포인트별 pending writes 키 목록(set)의 키."""
+def _make_redis_writes_index_key(
+    thread_id: Optional[str], checkpoint_ns: Optional[str], checkpoint_id: Optional[str]
+) -> str:
+    """체크포인트별 pending writes 키 목록(set)의 키. None은 와일드카드(SCAN 패턴용)."""
     return REDIS_KEY_SEPARATOR.join(
         ["windex", _enc(thread_id), _enc(checkpoint_ns), _enc(checkpoint_id)]
     )
+
+
+def _owner_of_key(redis_key: str) -> Tuple[str, str, str]:
+    """checkpoint$ / writes$ / windex$ 키가 속한 (thread_id, checkpoint_ns, checkpoint_id)."""
+    parts = redis_key.split(REDIS_KEY_SEPARATOR)
+    if parts[0] not in ("checkpoint", "writes", "windex") or len(parts) < 4:
+        raise ValueError(f"Unexpected redis key kind: {parts[0]}")
+    return unquote(parts[1]), unquote(parts[2]), unquote(parts[3])
 
 
 def _id_range(before: Optional[RunnableConfig]) -> Tuple[str, str]:
